@@ -1,0 +1,31 @@
+# E2 Probe：数据集构建与训练（模板）
+# 读取 .yaml 需要 PyYAML；无第三方包时请用 configs/e2/e2_probe.json
+
+experiment:
+  id: E2
+  name: cptp_probe
+  seed: 42
+
+paths:
+  data_dir: data
+  outputs_dir: outputs
+  results_dir: results
+  logs_dir: logs
+
+# Step 4：由 boundary_labels.jsonl 构建最小特征表
+probe_dataset:
+  # 输入：run_e2_boundary_labeling.py 产物
+  boundary_jsonl: outputs/e2/boundary_labels/boundary_labels.jsonl
+  # 输出：jsonl 与 csv 二选一
+  format: jsonl
+  out_path: outputs/e2/probe_dataset/probe_dataset.jsonl
+  split: train
+
+probe_train:
+  # 与 scripts/run_e1_e2_pipeline.py、src/e2/probe_model.py 默认一致：主监督任务为 fate_critical_label
+  task: fate_critical_label
+  test_size: 0.2
+  random_state: 42
+  max_iter: 200
+  out_dir: outputs/e2/probe_train
+  model_filename: probe_logreg.joblib

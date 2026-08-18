@@ -1,0 +1,26 @@
+{
+  "experiment": {
+    "id": "E2",
+    "name": "cptp_boundary_labeling_scale",
+    "seed": 42
+  },
+  "paths": {
+    "data_dir": "data",
+    "outputs_dir": "outputs",
+    "results_dir": "results",
+    "logs_dir": "logs"
+  },
+  "labeling": {
+    "segmented_jsonl": "outputs/e2/merged_segmented_for_scale.jsonl",
+    "out_jsonl": "outputs/e2/boundary_labels_scale/boundary_labels.jsonl",
+    "max_samples": 250,
+    "max_steps_per_sample": null,
+    "top_k": 5,
+    "model_id": 3,
+    "rollout_max_tokens": 2048,
+    "rollout_greedy": false,
+    "rollout_temperature": 1.0,
+    "filter_fallback_when_empty": true,
+    "filter_fallback_cap": null
+  }
+}

@@ -1,0 +1,34 @@
+# E1 默认配置（骨架占位，按需扩展）
+
+experiment:
+  id: E1
+  name: "cptp_single_model"
+  seed: 42
+
+paths:
+  data_dir: "data"
+  outputs_dir: "outputs"
+  results_dir: "results"
+  logs_dir: "logs"
+  # 随附 GSM8K 中文版（相对仓库根目录）；与 src/data/GSM8K_zh.json 一致
+  gsm8k_zh: "src/data/GSM8K_zh.json"
+
+model:
+  # 单模型后端占位：例如 endpoint、model_id 等
+  backend: "placeholder"
+  name: "unset"
+
+generation:
+  max_tokens: 256
+  temperature: 0.7
+
+segmentation:
+  # CPTP 分析用分段策略占位
+  strategy: "placeholder"
+
+perturbation:
+  enabled: false
+
+evaluation:
+  # 指标占位
+  metrics: []

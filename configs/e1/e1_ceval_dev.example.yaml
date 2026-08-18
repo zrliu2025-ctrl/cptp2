@@ -1,0 +1,24 @@
+# ---------------------------------------------------------------------------
+# C-Eval dev 子集（ceval_dev）最小配置示例 — 仅数据集相关说明
+# ---------------------------------------------------------------------------
+# 数据文件（勿改仓库内源文件）：src/shared/data/ceval_dev.json
+#
+# 一键流水线（仓库根目录，2～3 题烟测；E2 默认 --resume --skip-errors）：
+#   PYTHONPATH=src python scripts/run_e1_e2_pipeline.py \
+#     --dataset-name ceval_dev --samples 3 --split test --dry-run
+# 若需清空当次 run 的 boundary_labels 重来，请加：--e2-overwrite
+#
+# 仅 E1 闭环：
+#   PYTHONPATH=src python scripts/e1/test_e1_closed_loop.py \
+#     --dataset-name ceval_dev --samples 3 --split test
+#
+# 显式数据路径（可选，默认与上相同）：
+#   --data src/shared/data/ceval_dev.json
+#
+# 说明：选择题题干已含 A/B/C/D；加载器追加「#### 选项字母」末行要求以兼容现有答案抽取。
+# ---------------------------------------------------------------------------
+
+dataset_name: ceval_dev
+data_path: src/shared/data/ceval_dev.json
+split: test
+samples: 3

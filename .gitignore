@@ -1,0 +1,19 @@
+# Python / 工具
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# 本地大数据与运行产物（GitHub 单文件上限 100MB；outputs 常含超大 jsonl）
+data/*
+!data/.gitkeep
+outputs/*
+!outputs/.gitkeep
+results/*
+!results/.gitkeep
+logs/*
+!logs/.gitkeep

@@ -1,0 +1,31 @@
+# E1 Pilot 敏感性（冻结默认超参数）
+# 规范正文与字段语义见 docs/e1_protocol.md；勿在此文件引入 E2/E3 或多模型协作项。
+
+protocol:
+  version: "1.0" # 须与 docs/e1_protocol.md、src/data/schema.E1_PROTOCOL_VERSION 一致
+
+paths:
+  # 主轨迹 JSONL（含 raw_response、sample_id、gold 等），见协议 §7.1
+  main_trajectory_jsonl: outputs/main_trajectories/main_test.jsonl
+  # Pilot 产物根目录（相对仓库根）
+  output_root: outputs/e1_pilot_sensitivity
+
+model:
+  model_id: 3
+  # 若为 null 则使用默认 src/shared/model/models.json
+  models_json: null
+
+sensitivity:
+  # step 切分模式（协议 §2）；至少包含两种以便对比
+  segment_modes:
+    - newline
+    - newline_plus_sentence_split
+  # 候选条数（协议 §3–§4）
+  top_k_values: [2, 3, 5]
+  # 对每个样本做 rollout / bifurcation 的 step 下标（0-based，协议 §2）
+  step_indices: [2]
+  # 单步过长时的切分相关上限（协议 §8）
+  max_tokens_per_step: 50
+  rollout_max_tokens: 2048
+  # 跨 segment_mode 对比 CPTP 密度时固定的 top_k（协议 §8）
+  reference_top_k_for_mode_comparison: 3

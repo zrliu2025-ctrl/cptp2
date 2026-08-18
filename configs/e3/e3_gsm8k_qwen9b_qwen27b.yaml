@@ -1,0 +1,63 @@
+# E3：GSM8K held-out（与 E2 probe group split 的 test 样本对齐）
+# 主模型 model-4（Qwen3.5 9B）、协作 model-5（Qwen3.5 27B）
+#
+# E2 产物默认从 outputs/pipeline_runs 下最新 GSM8K 流水线的 manifest 推断；
+# 也可在 e2_artifacts 中显式覆盖。
+
+# random_seed：影响 random_once 等策略的随机触发步；也可用 CLI --random-seed 覆盖
+experiment:
+  random_seed: 0
+
+# ----- 测试集与样本来源（主评估须为 GSM8K test，且与 E2 held-out 对齐）-----
+# 预切分 ``test/gsm8k.jsonl``：每行可含 ``sample_id``，须与 E2 ``probe_dataset_resplit`` 的 test id 一致。
+# 若需重写该文件：``PYTHONPATH=src python scripts/e3/build_test_gsm8k_jsonl_align_probe.py``
+dataset_path: src/shared/data/test/gsm8k.jsonl
+# 题面字段：与 E2 流水线一致时多为 question（英文）或 question_zh（中文集）
+question_key: question
+# null：按 ``dataset_path`` 所在 ``train/`` 或 ``test/`` 自动选择 GSM8K split（与 E2 仅 train 标注时对齐）
+data_split: null
+# 二选一；都留空则使用 e2 probe_dataset_resplit.jsonl 里 split=test 的 sample_id 顺序
+split_path: null
+test_ids_path: null
+# 本次实际跑题数；null 表示与上面对齐后的全部样本
+max_samples: null
+# 是否把「本次实际评测用的样本」导出到文件夹（见 eval_dataset_dir）
+save_eval_dataset: true
+# 评测集快照目录；null 表示 {output_dir}/eval_test_set/
+eval_dataset_dir: null
+
+main_model_name: model-4
+collaborator_model_name: model-5
+models_json: src/shared/model/models.json
+
+max_trigger_per_sample: 1
+
+# 单次运行默认策略；也可用 CLI --strategy / --strategies 覆盖
+strategy: solo
+
+probe_model_path: null
+probe_feature_preset: entropy_plus_gap
+
+boundary_labels_path: null
+
+output_dir: outputs/e3/gsm8k_qwen9b_qwen27b
+
+# 解码
+temperature: 0.0
+top_p: null
+greedy_main: true
+max_tokens: 2048
+max_tokens_main: 2048
+max_tokens_collab: 512
+max_tokens_continue: 1536
+
+step_segmentation_mode: newline
+max_tokens_per_step: 50
+
+e2_artifacts:
+  probe_train_dir: null
+  probe_resplit_path: null
+  probe_dataset_path: null
+  boundary_labels_path: null
+  probe_model_path: null
+  pipeline_run_root: null

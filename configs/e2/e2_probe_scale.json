@@ -1,0 +1,28 @@
+{
+  "experiment": {
+    "id": "E2",
+    "name": "cptp_probe_scale_reval",
+    "seed": 42
+  },
+  "paths": {
+    "data_dir": "data",
+    "outputs_dir": "outputs",
+    "results_dir": "results",
+    "logs_dir": "logs"
+  },
+  "probe_dataset": {
+    "boundary_jsonl": "outputs/e2/boundary_labels_scale/boundary_labels.jsonl",
+    "format": "jsonl",
+    "out_path": "outputs/e2/probe_dataset/probe_dataset_scale.jsonl",
+    "split": "train"
+  },
+  "probe_train": {
+    "task": "fate_critical_label",
+    "test_size": 0.2,
+    "random_state": 42,
+    "max_iter": 200,
+    "out_dir": "outputs/e2/closing/scale_reval/probe_train",
+    "model_filename": "probe_logreg.joblib",
+    "feature_preset": "entropy_plus_gap"
+  }
+}

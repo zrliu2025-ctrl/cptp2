@@ -1,0 +1,13 @@
+{
+  "experiment": {
+    "id": "E2",
+    "name": "trigger_eval_fate_probe_100",
+    "seed": 42
+  },
+  "trigger_eval": {
+    "test_predictions_jsonl": "outputs/e2/probe_train_fate/test_predictions.jsonl",
+    "probe_dataset_jsonl": "outputs/e2/probe_dataset/probe_dataset.jsonl",
+    "out_dir": "outputs/e2/trigger_eval_offline_fate_100",
+    "random_seed": 42
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "experiment": {
+    "id": "E2",
+    "name": "cptp_trigger_eval_scale",
+    "seed": 42
+  },
+  "paths": {
+    "data_dir": "data",
+    "outputs_dir": "outputs",
+    "results_dir": "results",
+    "logs_dir": "logs"
+  },
+  "trigger": {
+    "probe_checkpoint": "outputs/e2/probe_train_scale/probe_logreg.joblib",
+    "eval_manifest": "outputs/e2/trigger_eval/manifest.jsonl",
+    "out_dir": "results/e2/trigger_eval_scale"
+  },
+  "trigger_eval": {
+    "test_predictions_jsonl": "outputs/e2/probe_train_scale/test_predictions.jsonl",
+    "probe_dataset_jsonl": "outputs/e2/probe_dataset_scale/probe_dataset.jsonl",
+    "out_dir": "outputs/e2/trigger_eval_offline_scale",
+    "random_seed": 42
+  }
+}

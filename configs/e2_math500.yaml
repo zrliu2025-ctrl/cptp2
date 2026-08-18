@@ -1,0 +1,54 @@
+# E2 on MATH-500：数据与路径约定（E2 脚本仍读 segmented JSONL，不直接读本题集文件）。
+# E1 闭环请使用 --dataset-name math500 生成 segmented_trajectories.jsonl，再指向下方 labeling.segmented_jsonl。
+
+experiment:
+  id: E2
+  name: cptp_probe_math500
+  seed: 42
+
+# 与流水线、加载器对齐的元信息（脚本可通过 CLI 覆盖路径）
+dataset:
+  dataset_name: math500
+  dataset_path: src/shared/data/MATH-500.jsonl
+
+paths:
+  data_dir: data
+  outputs_dir: outputs
+  results_dir: results
+  logs_dir: logs
+
+# 将 segmented_jsonl 换成本次 MATH-500 E1 产物路径后再跑 boundary labeling。
+# 以下为仓库内一次 smoke（4 题）产物路径示例，可按你的 out-dir 修改。
+labeling:
+  segmented_jsonl: outputs/math500_e2_smoke_n4/segmented_trajectories.jsonl
+  out_jsonl: outputs/math500_e2_smoke_n4/e2/boundary_labels.jsonl
+  max_samples: 4
+  max_steps_per_sample: 1
+  top_k: 3
+  model_id: 3
+  rollout_max_tokens: 2048
+  rollout_greedy: false
+  rollout_temperature: 1.0
+  filter_fallback_when_empty: true
+  filter_fallback_cap: null
+
+probe_dataset:
+  boundary_jsonl: outputs/math500_e2_smoke_n4/e2/boundary_labels.jsonl
+  format: jsonl
+  out_path: outputs/math500_e2_smoke_n4/e2/probe_dataset.jsonl
+  split: train
+
+probe_train:
+  task: fate_critical_label
+  test_size: 0.2
+  random_state: 42
+  max_iter: 200
+  out_dir: outputs/math500_e2_smoke_n4/e2/probe_train
+  model_filename: probe_logreg.joblib
+  feature_preset: entropy_plus_gap
+
+trigger_eval:
+  test_predictions_jsonl: outputs/math500_e2_smoke_n4/e2/probe_train/test_predictions.jsonl
+  probe_dataset_jsonl: outputs/math500_e2_smoke_n4/e2/probe_dataset.jsonl
+  out_dir: outputs/math500_e2_smoke_n4/e2/trigger_eval_offline
+  random_seed: 42

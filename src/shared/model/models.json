@@ -1,0 +1,22 @@
+{
+  "1": {
+    "url": "http://219.222.20.79:30788/v1/chat/completions",
+    "model": "gpt-oss-20b-mxfp4"
+  },
+  "2": {
+    "url": "http://219.222.20.79:30578/v1/chat/completions",
+    "model": "qwen3-8b-bf16"
+  },
+  "3": {
+    "url": "http://219.222.20.79:30926/v1/chat/completions",
+    "model": "qwen35-9b-q8kxl"
+  },
+  "4": {
+    "url": "http://219.222.20.79:30927/v1/chat/completions",
+    "model": "qwen35-9b-q8kxl-5090"
+  },
+  "5": {
+    "url": "http://219.222.20.79:30788/v1/chat/completions",
+    "model": "gpt-oss-20b-mxfp4"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "experiment": {
+    "id": "E2",
+    "name": "pipeline_trigger_position_plus_length_ctrl",
+    "seed": 0
+  },
+  "paths": {
+    "data_dir": "data",
+    "outputs_dir": "outputs",
+    "results_dir": "results",
+    "logs_dir": "logs"
+  },
+  "trigger_eval": {
+    "test_predictions_jsonl": "outputs/pipeline_runs/20260407T150050Z/e2/probe_train_position_plus_length/test_predictions.jsonl",
+    "probe_dataset_jsonl": "outputs/pipeline_runs/20260407T150050Z/e2/probe_dataset.jsonl",
+    "out_dir": "outputs/pipeline_runs/20260407T150050Z/e2/trigger_eval_offline_position_plus_length",
+    "random_seed": 0
+  }
+}
