@@ -1,0 +1,30 @@
+experiment:
+  random_seed: 0
+
+dataset_name: math500
+dataset_path: src/shared/data/test/math500.jsonl
+question_key: question
+data_split: test
+max_samples: null
+
+main_model_name: model-4
+collaborator_model_name: model-5
+models_json: src/shared/model/models.json
+run_base_dir: outputs/e3/runs
+
+temperature: 0.0
+top_p: null
+greedy_main: true
+max_tokens_main: 2048
+max_tokens_collab: 512
+max_tokens_continue: 1536
+full_collab_max_steps: 32
+full_collab_max_total_tokens: 4096
+full_collab_max_empty_generations: 1
+
+step_segmentation_mode: newline
+max_tokens_per_step: 50
+oracle_target: fate_then_boundary
+
+e2_artifacts:
+  pipeline_manifest_path: outputs/pipeline_runs/20260407T150006Z/pipeline_manifest.json

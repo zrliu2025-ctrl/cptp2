@@ -1,20 +1,20 @@
-"""
-E3 运行入口：加载配置、对齐 E2 test ``sample_id``、执行策略并落盘。
-
-用法：
-  python -m src.e3.runner --config configs/e3/e3_gsm8k_qwen9b_qwen27b.yaml --strategy probe_top1_once
-  python -m src.e3.runner --config configs/e3/e3_gsm8k_qwen9b_qwen27b.yaml --strategies solo,random_once,probe_top1_once
-"""
+"""Reproducible E3 triggered-collaboration experiment runner."""
 
 from __future__ import annotations
 
 import argparse
-import datetime as _dt
+import csv
+import datetime as dt
+import hashlib
 import json
+import math
 import random
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
+from statistics import mean, pstdev
 from typing import Any, Sequence
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -23,693 +23,404 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from e1.generation.main_trajectory import build_main_trajectory_prompt  # noqa: E402
-from e2.probe_model import load_sklearn_probe, resolve_feature_preset  # noqa: E402
-from shared.data.gsm8k_loader import load_gsm8k  # noqa: E402
-from shared.data.split_paths import default_e3_gsm8k_data_path, infer_split_for_e1_data_path  # noqa: E402
-from shared.data.schema import (  # noqa: E402
-    FIELD_GOLD_ANSWER_NORMALIZED,
-    FIELD_QUESTION,
-    FIELD_SAMPLE_ID,
-    GSM8KSample,
-)
+from e2.probe_model import load_sklearn_probe  # noqa: E402
+from shared.data.e1_dataset import load_e1_samples  # noqa: E402
 from shared.model.model_service import ModelService  # noqa: E402
 from shared.segmentation.step_segmenter import segment_raw_response  # noqa: E402
 
-from e3.collaborator import DecodeConfig, run_full_collaborative, run_solo, run_trigger_once_then_continue  # noqa: E402
-from e3.discovery import E2ArtifactPaths, discover_latest_gsm8k_e2, load_test_ids_from_path, load_test_sample_ids_from_resplit, parse_model_ref  # noqa: E402
-from e3.metrics import flip_type_for, is_correct, rough_token_estimate, usage_to_int_pair  # noqa: E402
+from e3.alignment import E2AlignmentIndex, artifacts_from_manifest  # noqa: E402
+from e3.cache import SoloCache, assert_strategy_uses_cache, load_solo_cache, sha256_json, write_solo_cache  # noqa: E402
+from e3.collaborator import DecodeConfig, run_full_collaborative, run_trigger_once_then_continue  # noqa: E402
+from e3.discovery import load_test_sample_ids_from_resplit, parse_model_ref  # noqa: E402
+from e3.metrics import flip_type_for, is_correct  # noqa: E402
 from e3.strategies import (  # noqa: E402
-    StrategyName,
-    TriggerSelection,
-    boundary_hit,
-    load_boundary_first_hit,
-    load_fate_critical_first_hit,
-    select_fixed_middle_once,
-    select_heuristic_entropy_once,
-    select_oracle_boundary_once,
-    select_probe_top1_once,
+    StrategyName, TriggerSelection, select_fixed_middle_once, select_heuristic_entropy_once,
+    select_offline_e2_risk_once, select_oracle_middle_fallback_once, select_oracle_once,
     select_random_once,
 )
-from e3.strategies import _valid_trigger_indices  # noqa: E402
 
 
-def _load_yaml_or_json(path: Path) -> dict[str, Any]:
+def _utc(compact: bool = False) -> str:
+    now = dt.datetime.now(dt.timezone.utc)
+    return now.strftime("%Y%m%dT%H%M%SZ" if compact else "%Y-%m-%dT%H:%M:%SZ")
+
+
+def _load_config(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     if path.suffix.lower() in (".yaml", ".yml"):
-        try:
-            import yaml  # type: ignore
-        except ModuleNotFoundError as e:
-            raise ModuleNotFoundError("读取 YAML 需要 PyYAML：pip install pyyaml") from e
-        data = yaml.safe_load(text)
+        import yaml
+        obj = yaml.safe_load(text)
     else:
-        data = json.loads(text)
-    if not isinstance(data, dict):
-        raise ValueError(f"配置根类型须为 dict: {path}")
-    return data
+        obj = json.loads(text)
+    if not isinstance(obj, dict):
+        raise ValueError("E3 config root must be an object")
+    return obj
 
 
-def _samples_for_ids(all_test: list[GSM8KSample], ids: Sequence[str]) -> list[GSM8KSample]:
-    by_id = {s[FIELD_SAMPLE_ID]: s for s in all_test}
-    out: list[GSM8KSample] = []
-    for sid in ids:
-        if sid in by_id:
-            out.append(by_id[sid])
-    return out
+def create_new_run_dir(base: Path, timestamp: str | None = None) -> Path:
+    run = base / (timestamp or _utc(compact=True))
+    run.mkdir(parents=True, exist_ok=False)
+    return run
 
 
-def _resolve_output_root(cfg: dict[str, Any], project_root: Path) -> Path:
-    out_root = Path(str(cfg.get("output_dir", "outputs/e3/gsm8k_qwen9b_qwen27b")))
-    if not out_root.is_absolute():
-        out_root = project_root / out_root
-    return out_root
+def _resolve(project_root: Path, value: str | Path) -> Path:
+    p = Path(value)
+    return p if p.is_absolute() else project_root / p
 
 
-def export_eval_test_set(
-    export_dir: Path,
-    *,
-    eval_samples: list[GSM8KSample],
-    all_id_list: Sequence[str],
-    n_matched_full: int,
-    cfg: dict[str, Any],
-    dataset_path: Path,
-    e2paths: E2ArtifactPaths,
-    test_id_source: str,
-    strategies: list[StrategyName],
-) -> None:
-    """
-    将本次实际评测用的样本落盘到独立目录，便于核对与复现。
-
-    写出 ``manifest.json``、``test_sample_ids.txt``、``samples.jsonl``。
-    """
-    export_dir.mkdir(parents=True, exist_ok=True)
-    manifest: dict[str, Any] = {
-        "exported_at_utc": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "data_split": str(cfg.get("data_split", "test")),
-        "dataset_path": str(dataset_path.resolve()),
-        "question_key": str(cfg.get("question_key", "question")),
-        "max_samples": cfg.get("max_samples"),
-        "n_ids_from_source": len(all_id_list),
-        "n_matched_in_gsm8k_test": n_matched_full,
-        "n_samples_this_run": len(eval_samples),
-        "test_id_source": test_id_source,
-        "e2_pipeline_run_root": str(e2paths.run_root.resolve()),
-        "probe_resplit_path": str(e2paths.probe_resplit_path.resolve()),
-        "strategies_this_run": list(strategies),
-        "sample_ids_order": [s[FIELD_SAMPLE_ID] for s in eval_samples],
-    }
-    (export_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    (export_dir / "test_sample_ids.txt").write_text(
-        "\n".join(manifest["sample_ids_order"]) + ("\n" if manifest["sample_ids_order"] else ""),
-        encoding="utf-8",
-    )
-    with (export_dir / "samples.jsonl").open("w", encoding="utf-8") as f:
-        for s in eval_samples:
-            row = {
-                "sample_id": s[FIELD_SAMPLE_ID],
-                "question": s[FIELD_QUESTION],
-                "gold_answer_normalized": s[FIELD_GOLD_ANSWER_NORMALIZED],
-                "split": s.get("split", "test"),
-                "dataset_name": s.get("dataset_name", "gsm8k"),
-            }
-            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+def _git_commit(project_root: Path) -> str:
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=project_root, text=True, stderr=subprocess.DEVNULL).strip()
+    except Exception:
+        return "unknown"
 
 
-def _load_boundary_rows(path: Path) -> list[dict[str, Any]]:
-    if not path.is_file():
-        return []
-    rows: list[dict[str, Any]] = []
-    with path.open(encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            rows.append(json.loads(line))
-    return rows
-
-
-def _resolve_e2_paths(cfg: dict[str, Any], project_root: Path) -> E2ArtifactPaths:
-    disc = discover_latest_gsm8k_e2(project_root)
-    e2 = dict(cfg.get("e2_artifacts") or {})
-    pt_raw = e2.get("probe_train_dir") or (str(disc.e2_probe_train_dir) if disc else "")
-    if not str(pt_raw).strip():
-        raise FileNotFoundError(
-            "未找到 GSM8K 流水线 manifest 且未配置 e2_artifacts.probe_train_dir；"
-            "请指定 probe 训练目录或保留 outputs/pipeline_runs/*/pipeline_manifest.json。"
-        )
-    probe_train = Path(str(pt_raw))
-    if not probe_train.is_absolute():
-        probe_train = project_root / probe_train
-    boundary = Path(
-        str(
-            cfg.get("boundary_labels_path")
-            or e2.get("boundary_labels_path")
-            or (disc.e2_boundary_labels if disc else "")
-        )
-    )
-    if not boundary.is_absolute():
-        boundary = project_root / boundary
-    resplit = Path(str(e2.get("probe_resplit_path") or (disc.probe_resplit_path if disc else probe_train / "probe_dataset_resplit.jsonl")))
-    if not resplit.is_absolute():
-        resplit = project_root / resplit
-    probe_model = Path(str(cfg.get("probe_model_path") or e2.get("probe_model_path") or (disc.probe_model_path if disc else probe_train / "probe_logreg.joblib")))
-    if not probe_model.is_absolute():
-        probe_model = project_root / probe_model
-    run_root = Path(str(e2.get("pipeline_run_root") or (disc.run_root if disc else probe_train.parent.parent)))
-    if not run_root.is_absolute():
-        run_root = project_root / run_root
-    probe_ds = Path(str(e2.get("probe_dataset_path") or (disc.e2_probe_dataset if disc else "")))
-    if not probe_ds.is_absolute():
-        probe_ds = project_root / probe_ds
-    metrics = probe_train / "metrics.json"
-    return E2ArtifactPaths(
-        run_root=run_root,
-        e2_probe_train_dir=probe_train,
-        e2_probe_dataset=probe_ds,
-        e2_boundary_labels=boundary,
-        probe_model_path=probe_model,
-        probe_resplit_path=resplit,
-        metrics_path=metrics,
-    )
-
-
-def _build_trigger(
-    strategy: StrategyName,
-    *,
-    step_texts: list[str],
-    sample_id: str,
-    rng: random.Random,
-    pipeline: Any | None,
-    feature_names: tuple[str, ...],
-    boundary_rows: list[dict[str, Any]],
-) -> TriggerSelection:
-    n = len(step_texts)
-    if strategy == "solo":
-        return TriggerSelection(
-            selected_step=None,
-            candidate_steps=_valid_trigger_indices(n),
-            selection_reason="solo_no_collab",
-        )
-    if strategy == "full_collab":
-        return TriggerSelection(
-            selected_step=None,
-            candidate_steps=list(range(n)),
-            selection_reason="full_collab_delegated",
-        )
-    if strategy == "random_once":
-        return select_random_once(n, rng)
-    if strategy == "fixed_middle_once":
-        return select_fixed_middle_once(n)
-    if strategy == "heuristic_entropy_once":
-        return select_heuristic_entropy_once(step_texts)
-    if strategy == "probe_top1_once":
-        if pipeline is None:
-            raise RuntimeError("probe_top1_once 需要已训练的 probe pipeline")
-        return select_probe_top1_once(step_texts, sample_id, pipeline=pipeline, feature_names=feature_names)
-    if strategy == "oracle_boundary_once":
-        return select_oracle_boundary_once(n, sample_id, boundary_rows)
-    raise ValueError(f"未知策略: {strategy}")
-
-
-def _oracle_raw_step(boundary_rows: list[dict[str, Any]], sample_id: str) -> int | None:
-    raw_i, _, _ = load_boundary_first_hit(boundary_rows, sample_id)
-    return raw_i
-
-
-def _labels_at_step(boundary_rows: list[dict[str, Any]], sample_id: str, step_index: int) -> tuple[int | None, int | None]:
-    for r in boundary_rows:
-        if str(r.get("sample_id", "")) != sample_id:
-            continue
-        try:
-            si = int(r.get("step_index", -1))
-        except (TypeError, ValueError):
-            continue
-        if si == int(step_index):
-            b, f = r.get("boundary_label"), r.get("fate_critical_label")
-            bi = int(b) if isinstance(b, (int, float)) and int(b) in (0, 1) else None
-            fi = int(f) if isinstance(f, (int, float)) and int(f) in (0, 1) else None
-            return bi, fi
-    return None, None
-
-
-def _main_chat(svc: ModelService, prompt: str, decode: DecodeConfig) -> tuple[str, int, int]:
-    greedy = decode.greedy_main and decode.temperature == 0.0
-    text, meta = svc.complete_chat(
-        [{"role": "user", "content": prompt}],
-        temperature=0.0 if greedy else float(decode.temperature),
-        max_tokens=int(decode.max_tokens_main),
-        top_p=decode.top_p,
-    )
-    pt, ct = usage_to_int_pair(meta.get("usage"))
-    if pt + ct == 0:
-        ct = rough_token_estimate(text)
-        pt = rough_token_estimate(prompt)
-    return text, pt, ct
-
-
-def run_strategy_on_samples(
-    *,
-    project_root: Path,
-    cfg: dict[str, Any],
-    strategy: StrategyName,
-    samples: list[GSM8KSample],
-    e2paths: E2ArtifactPaths,
-    boundary_rows: list[dict[str, Any]],
-    probe_pipeline: Any | None,
-    feature_names: tuple[str, ...],
-    eval_export_dir: Path | None = None,
-) -> Path:
-    exp = cfg.get("experiment") or {}
-    seed = int(exp.get("random_seed", cfg.get("random_seed", 0)))
-    rng = random.Random(seed)
-
-    main_id = parse_model_ref(str(cfg.get("main_model_name", "model-4")))
-    collab_id = parse_model_ref(str(cfg.get("collaborator_model_name", "model-5")))
-    models_json = Path(str(cfg.get("models_json", _SRC / "shared" / "model" / "models.json")))
-    if not models_json.is_absolute():
-        models_json = project_root / models_json
-
-    decode = DecodeConfig(
+def _decode(cfg: dict[str, Any]) -> DecodeConfig:
+    return DecodeConfig(
         temperature=float(cfg.get("temperature", 0.0)),
         top_p=float(cfg["top_p"]) if cfg.get("top_p") is not None else None,
-        max_tokens_main=int(cfg.get("max_tokens_main", cfg.get("max_tokens", 2048))),
+        max_tokens_main=int(cfg.get("max_tokens_main", 2048)),
         max_tokens_collab=int(cfg.get("max_tokens_collab", 512)),
         max_tokens_continue=int(cfg.get("max_tokens_continue", 1536)),
         greedy_main=bool(cfg.get("greedy_main", True)),
-    )
-    seg_mode_raw = str(cfg.get("step_segmentation_mode", cfg.get("segment_mode", "newline")))
-    if seg_mode_raw not in ("newline", "newline_plus_sentence_split"):
-        raise ValueError(f"未知 step_segmentation_mode: {seg_mode_raw!r}")
-    seg_mode = seg_mode_raw  # type: ignore[assignment]
-    max_tok_step = int(cfg.get("max_tokens_per_step", 50))
-
-    main = ModelService(models_json, main_id)
-    collab = ModelService(models_json, collab_id)
-
-    out_root = _resolve_output_root(cfg, project_root)
-    strat_dir = out_root / str(strategy)
-    strat_dir.mkdir(parents=True, exist_ok=True)
-
-    preds_path = strat_dir / "predictions.jsonl"
-    per_path = strat_dir / "per_sample.jsonl"
-    trig_path = strat_dir / "trigger_events.jsonl"
-    summ_path = strat_dir / "summary.json"
-
-    use_samples = samples
-    if not use_samples:
-        summary = {
-            "strategy": strategy,
-            "num_samples": 0,
-            "error": "max_samples=0 或未匹配到样本，未调用模型",
-        }
-        summ_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-        print(f"[E3] 策略 {strategy!r} 无样本可跑，已写出空 summary。", file=sys.stderr, flush=True)
-        return strat_dir
-
-    total_n = len(use_samples)
-    print(
-        f"[E3] 开始策略={strategy!r} 样本数={total_n} 主模型={main_id} 协作模型={collab_id}",
-        flush=True,
+        max_full_steps=int(cfg.get("full_collab_max_steps", 32)),
+        max_full_total_tokens=int(cfg.get("full_collab_max_total_tokens", 4096)),
+        max_empty_generations=int(cfg.get("full_collab_max_empty_generations", 1)),
     )
 
-    sum_collab_pt = sum_collab_ct = sum_extra = sum_lat = 0.0
-    sum_main_x_pt = sum_main_x_ct = 0.0
-    n_trig_samples = 0
-    trig_count_total = 0
-    correct = 0
-    solo_correct_n = 0
-    wtr = rtw = 0
-    bhits = 0
-    fhits = 0
-    noracle = 0
-    n_fate_denom = 0
 
-    with preds_path.open("w", encoding="utf-8") as fp, per_path.open("w", encoding="utf-8") as fs, trig_path.open(
-        "w", encoding="utf-8"
-    ) as ft:
-        for idx, sample in enumerate(use_samples):
-            sid = sample[FIELD_SAMPLE_ID]
-            t_wall0 = time.perf_counter()
+def _sample_ids_hash(ids: Sequence[str]) -> str:
+    return hashlib.sha256("\n".join(ids).encode("utf-8")).hexdigest()
 
-            if strategy == "solo":
-                trace = run_solo(
-                    sample,
-                    main,
-                    decode,
-                    segment_mode=seg_mode,
-                    max_tokens_per_step=max_tok_step,
-                )
-                sel = _build_trigger(
-                    "solo",
-                    step_texts=[str(s["step_text"]) for s in trace.parsed_steps],
-                    sample_id=sid,
-                    rng=rng,
-                    pipeline=None,
-                    feature_names=feature_names,
-                    boundary_rows=boundary_rows,
-                )
-            elif strategy == "full_collab":
-                trace = run_full_collaborative(
-                    sample,
-                    main,
-                    collab,
-                    decode,
-                    segment_mode=seg_mode,
-                    max_tokens_per_step=max_tok_step,
-                )
-                step_texts_fc = [str(s["step_text"]) for s in trace.parsed_steps]
-                sel = _build_trigger(
-                    "full_collab",
-                    step_texts=step_texts_fc,
-                    sample_id=sid,
-                    rng=rng,
-                    pipeline=None,
-                    feature_names=feature_names,
-                    boundary_rows=boundary_rows,
-                )
-            else:
-                base_prompt = build_main_trajectory_prompt(sample[FIELD_QUESTION])
-                solo_raw, _, _ = _main_chat(main, base_prompt, decode)
-                steps = segment_raw_response(solo_raw, max_tokens_per_step=max_tok_step, mode=seg_mode)
-                step_texts = [str(s["step_text"]) for s in steps]
-                sel = _build_trigger(
-                    strategy,
-                    step_texts=step_texts,
-                    sample_id=sid,
-                    rng=rng,
-                    pipeline=probe_pipeline,
-                    feature_names=feature_names,
-                    boundary_rows=boundary_rows,
-                )
-                trace = run_trigger_once_then_continue(
-                    sample,
-                    main,
-                    collab,
-                    decode,
-                    segment_mode=seg_mode,
-                    max_tokens_per_step=max_tok_step,
-                    trigger=sel,
-                    solo_raw_precomputed=solo_raw,
-                    parsed_steps_precomputed=steps,
-                )
 
-            solo_pred, solo_ok = is_correct(trace.solo_raw_response, sample)
-            final_pred, final_ok = is_correct(trace.final_raw_response, sample)
-            flip = flip_type_for(solo_ok, final_ok)
+def _select_samples(cfg: dict[str, Any], artifacts: Any, project_root: Path) -> list[dict[str, Any]]:
+    dataset_name = str(cfg.get("dataset_name", "gsm8k")).lower()
+    split = str(cfg.get("data_split", "test")).lower()
+    dataset_path = _resolve(project_root, str(cfg["dataset_path"]))
+    all_rows = list(load_e1_samples(dataset_name, dataset_path, split=split, pilot_n=None, question_key=str(cfg.get("question_key", "question"))))
+    wanted = load_test_sample_ids_from_resplit(artifacts.probe_resplit_path)
+    by_id = {str(x["sample_id"]): dict(x) for x in all_rows}
+    missing = [sid for sid in wanted if sid not in by_id]
+    if missing:
+        raise ValueError(f"dataset misses {len(missing)} E2 test sample_id(s): {missing[:10]}")
+    selected = [by_id[sid] for sid in wanted]
+    limit = cfg.get("max_samples")
+    return selected if limit is None else selected[: int(limit)]
 
-            if solo_ok:
-                solo_correct_n += 1
-            if final_ok:
-                correct += 1
-            if flip == "wrong_to_right":
-                wtr += 1
-            elif flip == "right_to_wrong":
-                rtw += 1
 
-            n_collab = len(trace.collab_records)
-            collab_pt = sum(c.collab_prompt_tokens for c in trace.collab_records)
-            collab_ct = sum(c.collab_output_tokens for c in trace.collab_records)
-            extra_tok = collab_pt + collab_ct + trace.main_extra_prompt_tokens + trace.main_extra_completion_tokens
-            sum_collab_pt += collab_pt
-            sum_collab_ct += collab_ct
-            sum_extra += extra_tok
-            sum_main_x_pt += trace.main_extra_prompt_tokens
-            sum_main_x_ct += trace.main_extra_completion_tokens
-            if strategy in ("solo", "full_collab"):
-                lat = float(trace.latency_ms)
-            else:
-                lat = (time.perf_counter() - t_wall0) * 1000.0
-            sum_lat += lat
-
-            triggered = n_collab > 0 or (strategy == "full_collab" and n_collab > 0)
-            if strategy == "solo":
-                triggered = False
-            if triggered:
-                n_trig_samples += 1
-            trig_count_total += n_collab if strategy == "full_collab" else (1 if triggered else 0)
-
-            tidx = sel.selected_step if sel else None
-            ttext = ""
-            if tidx is not None and trace.parsed_steps and 0 <= int(tidx) < len(trace.parsed_steps):
-                ttext = str(trace.parsed_steps[int(tidx)]["step_text"])
-
-            ora_raw = _oracle_raw_step(boundary_rows, sid)
-            fate_raw = load_fate_critical_first_hit(boundary_rows, sid)
-            n_steps = len(trace.parsed_steps)
-            if ora_raw is not None:
-                noracle += 1
-                if boundary_hit(tidx, ora_raw, n_steps):
-                    bhits += 1
-            if fate_raw is not None:
-                n_fate_denom += 1
-                if tidx is not None:
-                    oc_f = max(0, min(fate_raw, max(n_steps - 1, 0)))
-                    if n_steps > 0 and int(tidx) == oc_f:
-                        fhits += 1
-
-            bl_at = sel.boundary_label_at_trigger if sel else None
-            fc_at = sel.fate_critical_label_at_trigger if sel else None
-            if (
-                tidx is not None
-                and strategy != "oracle_boundary_once"
-                and (bl_at is None and fc_at is None)
-                and boundary_rows
-            ):
-                bl_at, fc_at = _labels_at_step(boundary_rows, sid, int(tidx))
-
-            per_row = {
-                "sample_id": sid,
-                "question": sample[FIELD_QUESTION],
-                "gold_answer": sample[FIELD_GOLD_ANSWER_NORMALIZED],
-                "solo_pred": solo_pred,
-                "final_pred": final_pred,
-                "solo_correct": solo_ok,
-                "final_correct": final_ok,
-                "flip_type": flip,
-                "strategy": strategy,
-                "triggered": triggered,
-                "trigger_step_index": tidx,
-                "trigger_step_text": ttext,
-                "trigger_score": sel.trigger_score if sel else None,
-                "boundary_label_at_trigger": bl_at,
-                "fate_critical_label_at_trigger": fc_at,
-                "collab_prompt_tokens": collab_pt,
-                "collab_output_tokens": collab_ct,
-                "total_extra_tokens": extra_tok,
-                "latency_ms": lat,
-            }
-            fs.write(json.dumps(per_row, ensure_ascii=False) + "\n")
-
-            pred_row = {
-                "sample_id": sid,
-                "strategy": strategy,
-                "solo_raw_response": trace.solo_raw_response,
-                "final_raw_response": trace.final_raw_response,
-                "solo_pred": solo_pred,
-                "final_pred": final_pred,
-                "solo_correct": solo_ok,
-                "final_correct": final_ok,
-            }
-            fp.write(json.dumps(pred_row, ensure_ascii=False) + "\n")
-
-            fb0 = trace.collab_records[0].feedback_text if trace.collab_records else ""
-            cand_idx = list(sel.candidate_steps) if sel else []
-            cand_txt = [str(trace.parsed_steps[i]["step_text"]) for i in cand_idx if 0 <= i < len(trace.parsed_steps)]
-            trig_row = {
-                "sample_id": sid,
-                "strategy": strategy,
-                "candidate_steps": cand_idx,
-                "candidate_step_texts": cand_txt,
-                "selected_step": tidx,
-                "selection_reason": sel.selection_reason if sel else "",
-                "collaborator_feedback": fb0
-                if strategy != "full_collab"
-                else [c.feedback_text for c in trace.collab_records],
-            }
-            ft.write(json.dumps(trig_row, ensure_ascii=False) + "\n")
-
-            print(
-                f"[E3][{strategy}] 进度 {idx + 1}/{total_n} sample_id={sid} "
-                f"solo_ok={solo_ok} final_ok={final_ok} flip={flip} "
-                f"triggered={triggered} latency_ms={lat:.0f}",
-                flush=True,
+def _generate_solo_cache(
+    cache_dir: Path, samples: list[dict[str, Any]], *, cfg: dict[str, Any], main: ModelService, decode: DecodeConfig,
+    api_log: Path,
+) -> SoloCache:
+    seg_mode = str(cfg.get("step_segmentation_mode", "newline"))
+    max_step = int(cfg.get("max_tokens_per_step", 50))
+    rows: list[dict[str, Any]] = []
+    for sample in samples:
+        prompt = build_main_trajectory_prompt(str(sample["question"]))
+        started = _utc()
+        raw, error = "", None
+        try:
+            text, _meta = main.complete_chat(
+                [{"role": "user", "content": prompt}],
+                temperature=0.0 if decode.greedy_main else decode.temperature,
+                max_tokens=decode.max_tokens_main, top_p=decode.top_p,
             )
+            raw = text
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            with api_log.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"time": _utc(), "phase": "solo_cache", "sample_id": sample["sample_id"], "error": error}, ensure_ascii=False) + "\n")
+        pred, correct = is_correct(raw, sample) if raw else ("", False)
+        steps = segment_raw_response(raw, max_tokens_per_step=max_step, mode=seg_mode)
+        rows.append({
+            "sample_id": sample["sample_id"], "dataset_name": cfg.get("dataset_name", "gsm8k"),
+            "split": cfg.get("data_split", "test"), "question": sample["question"],
+            "gold_answer_normalized": sample["gold_answer_normalized"], "prompt": prompt,
+            "raw_response": raw, "pred_normalized": pred, "correct": correct,
+            "parsed_steps": steps, "segmentation": {"mode": seg_mode, "max_tokens_per_step": max_step},
+            "model": {"name": cfg.get("main_model_name"), "id": main.model_id, "backend_model": main.model, "url": main.url},
+            "decode": {"temperature": decode.temperature, "top_p": decode.top_p, "greedy": decode.greedy_main, "max_tokens": decode.max_tokens_main},
+            "generated_at_utc": started, "api_error": error,
+        })
+    return write_solo_cache(cache_dir, rows, metadata={"created_at_utc": _utc(), "purpose": "frozen shared E3 Solo baseline"})
 
-    n = max(len(use_samples), 1)
+
+def _selection(
+    strategy: str, row: dict[str, Any], alignments: list[Any], rng: random.Random,
+    pipeline: Any, feature_names: tuple[str, ...], oracle_target: str,
+) -> TriggerSelection:
+    steps = list(row["parsed_steps"])
+    texts = [str(x.get("step_text", "")) for x in steps]
+    if strategy == "solo":
+        return TriggerSelection(None, list(range(len(steps))), "solo_no_collaboration")
+    if strategy == "random_once":
+        return select_random_once(len(steps), rng)
+    if strategy == "fixed_middle_once":
+        return select_fixed_middle_once(len(steps))
+    if strategy == "heuristic_entropy_once":
+        return select_heuristic_entropy_once(texts)
+    if strategy in ("offline_e2_risk_once", "probe_top1_once"):
+        return select_offline_e2_risk_once(alignments, pipeline=pipeline, feature_names=feature_names)
+    if strategy in ("oracle_once", "oracle_boundary_once"):
+        return select_oracle_once(alignments, oracle_target)
+    if strategy == "oracle_middle_fallback_once":
+        return select_oracle_middle_fallback_once(alignments, oracle_target)
+    if strategy == "full_collab":
+        return TriggerSelection(None, list(range(len(steps))), "full_collaboration_state_machine")
+    raise ValueError(f"unknown E3 strategy: {strategy}")
+
+
+def _mcnemar_exact(w2r: int, r2w: int) -> float:
+    n = w2r + r2w
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, k) for k in range(0, min(w2r, r2w) + 1)) / (2 ** n)
+    return min(1.0, 2.0 * tail)
+
+
+def summarize_rows(strategy: str, rows: Sequence[dict[str, Any]], *, oracle_target: str) -> dict[str, Any]:
+    n = len(rows)
+    final_correct = sum(bool(r["final_correct"]) for r in rows)
+    solo_correct = sum(bool(r["solo_correct"]) for r in rows)
+    w2r = sum(r["flip_type"] == "wrong_to_right" for r in rows)
+    r2w = sum(r["flip_type"] == "right_to_wrong" for r in rows)
+    solo_wrong = n - solo_correct
+    triggered_solo_right = sum(bool(r["triggered"]) and bool(r["solo_correct"]) for r in rows)
+    aligned_trigger = [r for r in rows if r["triggered"] and r["trigger_alignment_success"]]
+    boundary_hits = sum(r.get("boundary_label_at_trigger") == 1 for r in aligned_trigger)
+    fate_hits = sum(r.get("fate_critical_label_at_trigger") == 1 for r in aligned_trigger)
+    no_positive = sum(r.get("oracle_positive_available") is False for r in rows)
+    mismatch = sum(not bool(r.get("all_steps_aligned")) for r in rows)
+    exits: dict[str, int] = {}
+    for r in rows:
+        exits[r["exit_reason"]] = exits.get(r["exit_reason"], 0) + 1
     summary = {
-        "strategy": strategy,
-        "num_samples": len(use_samples),
-        "accuracy": correct / n,
-        "solo_accuracy": solo_correct_n / n,
-        "wrong_to_right_count": wtr,
-        "right_to_wrong_count": rtw,
-        "triggered_sample_count": n_trig_samples,
-        "avg_trigger_count": trig_count_total / n,
-        "avg_collab_prompt_tokens": sum_collab_pt / n,
-        "avg_collab_output_tokens": sum_collab_ct / n,
-        "avg_extra_tokens": sum_extra / n,
-        "avg_latency_ms": sum_lat / n,
-        "boundary_hit_rate": (bhits / noracle) if noracle else None,
-        "fate_critical_hit_rate": (fhits / n_fate_denom) if n_fate_denom else None,
-        "e2_probe_train_dir": str(e2paths.e2_probe_train_dir),
-        "probe_model_path": str(e2paths.probe_model_path),
-        "random_seed": seed,
-        "eval_test_set_dir": str(eval_export_dir.resolve()) if eval_export_dir else None,
+        "strategy": strategy, "num_samples": n, "accuracy": final_correct / n if n else None,
+        "solo_accuracy": solo_correct / n if n else None, "accuracy_delta": (final_correct - solo_correct) / n if n else None,
+        "wrong_to_right_count": w2r, "right_to_wrong_count": r2w, "net_corrections": w2r - r2w,
+        "repair_rate": w2r / solo_wrong if solo_wrong else None,
+        "damage_rate": r2w / solo_correct if solo_correct else None,
+        "damage_rate_among_triggered_solo_correct": r2w / triggered_solo_right if triggered_solo_right else None,
+        "mcnemar_exact_pvalue": _mcnemar_exact(w2r, r2w),
+        "triggered_samples": sum(bool(r["triggered"]) for r in rows),
+        "aligned_trigger_samples": len(aligned_trigger),
+        "aligned_trigger_ratio": len(aligned_trigger) / n if n else None,
+        "boundary_hit_count": boundary_hits,
+        "boundary_hit_rate": boundary_hits / len(aligned_trigger) if aligned_trigger else None,
+        "fate_critical_hit_count": fate_hits,
+        "fate_critical_hit_rate": fate_hits / len(aligned_trigger) if aligned_trigger else None,
+        "samples_without_positive_label": no_positive,
+        "feature_or_label_alignment_failures": mismatch,
+        "feature_or_label_alignment_failure_rate": mismatch / n if n else None,
+        "oracle_target": oracle_target if strategy.startswith("oracle") else None,
+        "exit_reason_counts": exits,
+        "normal_end_rate": exits.get("answer_detected", 0) / n if n else None,
+        "limit_exit_rate": (exits.get("max_steps", 0) + exits.get("max_tokens", 0)) / n if n else None,
+        "api_error_count": exits.get("api_error", 0),
+        "parseable_final_answer_rate": sum(bool(r["parseable_final_answer"]) for r in rows) / n if n else None,
     }
-    summ_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-    return strat_dir
+    covered = [r for r in rows if r.get("oracle_positive_available") is True]
+    uncovered = [r for r in rows if r.get("oracle_positive_available") is False]
+    if strategy.startswith("oracle"):
+        summary["oracle_covered"] = {"n": len(covered), "accuracy": sum(bool(r["final_correct"]) for r in covered) / len(covered) if covered else None}
+        summary["oracle_uncovered"] = {"n": len(uncovered), "accuracy": sum(bool(r["final_correct"]) for r in uncovered) / len(uncovered) if uncovered else None}
+    return summary
 
 
-def _parse_strategies_arg(s: str) -> list[StrategyName]:
-    parts = [p.strip() for p in s.split(",") if p.strip()]
-    valid: list[StrategyName] = [
-        "solo",
-        "full_collab",
-        "random_once",
-        "fixed_middle_once",
-        "heuristic_entropy_once",
-        "probe_top1_once",
-        "oracle_boundary_once",
-    ]
-    out: list[StrategyName] = []
-    for p in parts:
-        if p not in valid:
-            raise ValueError(f"未知策略 {p!r}；可选: {valid}")
-        out.append(p)  # type: ignore[assignment]
-    return out
+def run_one_strategy(
+    *, strategy: str, seed: int, out_dir: Path, cache: SoloCache, samples_by_id: dict[str, dict[str, Any]],
+    cfg: dict[str, Any], alignment: E2AlignmentIndex, pipeline: Any, feature_names: tuple[str, ...],
+    main: ModelService, collab: ModelService, decode: DecodeConfig, api_log: Path,
+) -> dict[str, Any]:
+    out_dir.mkdir(parents=True, exist_ok=False)
+    rng = random.Random(seed)
+    oracle_target = str(cfg.get("oracle_target", "fate_then_boundary"))
+    results: list[dict[str, Any]] = []
+    for base in cache.rows:
+        sid = str(base["sample_id"])
+        sample = samples_by_id[sid]
+        aligns = alignment.align_all(base, dataset_name=str(cfg.get("dataset_name", "gsm8k")), segment_mode=str(cfg.get("step_segmentation_mode", "newline")))
+        sel = _selection(strategy, base, aligns, rng, pipeline, feature_names, oracle_target)
+        if strategy == "solo":
+            trace = None
+            final_raw, exit_reason, parseable, api_error, collab_records, main_pt, main_ct = (
+                base["raw_response"], "api_error" if base.get("api_error") else "frozen_solo",
+                "####" in str(base["raw_response"]), base.get("api_error"), [], 0, 0
+            )
+        elif strategy == "full_collab":
+            trace = run_full_collaborative(
+                sample, main, collab, decode, segment_mode=str(cfg.get("step_segmentation_mode", "newline")),
+                max_tokens_per_step=int(cfg.get("max_tokens_per_step", 50)),
+                solo_raw_precomputed=str(base["raw_response"]), parsed_steps_precomputed=list(base["parsed_steps"]),
+            )
+            final_raw, exit_reason, parseable, api_error = trace.final_raw_response, trace.exit_reason, trace.parseable_final_answer, trace.api_error
+            collab_records, main_pt, main_ct = trace.collab_records, trace.main_extra_prompt_tokens, trace.main_extra_completion_tokens
+        else:
+            trace = run_trigger_once_then_continue(
+                sample, main, collab, decode, segment_mode=str(cfg.get("step_segmentation_mode", "newline")),
+                max_tokens_per_step=int(cfg.get("max_tokens_per_step", 50)), trigger=sel,
+                solo_raw_precomputed=str(base["raw_response"]), parsed_steps_precomputed=list(base["parsed_steps"]),
+            )
+            final_raw, exit_reason, parseable, api_error = trace.final_raw_response, trace.exit_reason, trace.parseable_final_answer, trace.api_error
+            collab_records, main_pt, main_ct = trace.collab_records, trace.main_extra_prompt_tokens, trace.main_extra_completion_tokens
+        if api_error:
+            with api_log.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"time": _utc(), "phase": strategy, "sample_id": sid, "error": api_error}, ensure_ascii=False) + "\n")
+        pred, correct = is_correct(final_raw, sample)
+        selected_alignment = next((a for a in aligns if a.step_index == sel.selected_step), None)
+        label = selected_alignment.boundary_row if selected_alignment and selected_alignment.aligned else None
+        row = {
+            "sample_id": sid, "strategy": strategy, "random_seed": seed,
+            "solo_pred": base["pred_normalized"], "solo_correct": bool(base["correct"]),
+            "solo_trajectory_fingerprint": base["trajectory_fingerprint"],
+            "final_pred": pred, "final_correct": correct, "flip_type": flip_type_for(bool(base["correct"]), correct),
+            "triggered": strategy == "full_collab" or sel.selected_step is not None,
+            "selected_step": sel.selected_step, "selection_reason": sel.selection_reason, "trigger_score": sel.trigger_score,
+            "strategy_label": sel.strategy_label, "all_steps_aligned": all(a.aligned for a in aligns),
+            "alignment_failure_reasons": sorted({a.reason for a in aligns if not a.aligned}),
+            "trigger_alignment_success": bool(selected_alignment and selected_alignment.aligned),
+            "trigger_alignment_reason": selected_alignment.reason if selected_alignment else ("no_trigger" if sel.selected_step is None else "step_not_found"),
+            "boundary_label_at_trigger": int(label.get("boundary_label")) if label and label.get("boundary_label") is not None else None,
+            "fate_critical_label_at_trigger": int(label.get("fate_critical_label")) if label and label.get("fate_critical_label") is not None else None,
+            "oracle_positive_available": sel.oracle_positive_available,
+            "actual_collaboration_count": len(collab_records), "exit_reason": exit_reason,
+            "main_prompt_tokens": main_pt, "main_completion_tokens": main_ct,
+            "collaborator_prompt_tokens": sum(x.collab_prompt_tokens for x in collab_records),
+            "collaborator_completion_tokens": sum(x.collab_output_tokens for x in collab_records),
+            "parseable_final_answer": parseable, "api_error": api_error,
+            "final_raw_response": final_raw,
+        }
+        results.append(row)
+    assert_strategy_uses_cache(results, cache)
+    with (out_dir / "per_sample.jsonl").open("x", encoding="utf-8") as f:
+        for row in results:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    summary = summarize_rows(strategy, results, oracle_target=oracle_target)
+    summary.update({"random_seed": seed, "solo_cache_fingerprint": cache.fingerprint, "status": "completed_with_api_errors" if summary["api_error_count"] else "completed"})
+    (out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    return summary
+
+
+def _write_overall(run_dir: Path, summaries: Sequence[dict[str, Any]]) -> None:
+    fields = ["strategy", "random_seed", "num_samples", "accuracy", "solo_accuracy", "accuracy_delta", "wrong_to_right_count", "right_to_wrong_count", "net_corrections", "repair_rate", "damage_rate", "aligned_trigger_ratio", "boundary_hit_rate", "fate_critical_hit_rate", "normal_end_rate", "limit_exit_rate", "api_error_count"]
+    with (run_dir / "overall_comparison.csv").open("x", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore"); w.writeheader(); w.writerows(summaries)
+    lines = ["| strategy | seed | accuracy | solo | delta | W2R | R2W | net | boundary hit | fate hit |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for s in summaries:
+        fmt = lambda x: "" if x is None else f"{float(x):.4f}"
+        lines.append(f"| {s['strategy']} | {s['random_seed']} | {fmt(s['accuracy'])} | {fmt(s['solo_accuracy'])} | {fmt(s['accuracy_delta'])} | {s['wrong_to_right_count']} | {s['right_to_wrong_count']} | {s['net_corrections']} | {fmt(s['boundary_hit_rate'])} | {fmt(s['fate_critical_hit_rate'])} |")
+    (run_dir / "overall_comparison.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _random_aggregate(summaries: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
+    rows = [s for s in summaries if s["strategy"] == "random_once"]
+    if not rows:
+        return None
+    vals = [float(s["accuracy"]) for s in rows if s.get("accuracy") is not None]
+    if not vals:
+        return None
+    sd = pstdev(vals) if len(vals) > 1 else 0.0
+    half = 1.96 * sd / math.sqrt(len(vals)) if vals else 0.0
+    return {"n_seeds": len(vals), "seeds": [s["random_seed"] for s in rows], "accuracy_mean": mean(vals), "accuracy_std": sd, "accuracy_min": min(vals), "accuracy_max": max(vals), "accuracy_ci95": [mean(vals) - half, mean(vals) + half]}
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="E3 触发协作实验")
+    ap = argparse.ArgumentParser(description="E3 frozen-Solo triggered collaboration")
     ap.add_argument("--config", type=Path, required=True)
-    ap.add_argument("--strategy", type=str, default=None)
-    ap.add_argument("--strategies", type=str, default=None, help="逗号分隔；若设置则忽略 --strategy")
-    ap.add_argument("--project-root", type=Path, default=_ROOT)
-    ap.add_argument("--max-samples", type=int, default=None, help="覆盖配置中的 max_samples（调试用）")
-    ap.add_argument(
-        "--random-seed",
-        type=int,
-        default=None,
-        help="覆盖 experiment.random_seed / random_seed（如 random_once 多 seed；不改 YAML）",
-    )
+    ap.add_argument("--strategies", default="solo,random_once,fixed_middle_once,offline_e2_risk_once,oracle_once,full_collab")
+    ap.add_argument("--strategy", default=None)
+    ap.add_argument("--random-seeds", default="0")
+    ap.add_argument("--run-dir", type=Path, default=None)
+    ap.add_argument("--solo-cache", type=Path, default=None)
+    ap.add_argument("--rebuild-solo-cache", action="store_true")
+    ap.add_argument("--max-samples", type=int, default=None, help="override config sample limit (smoke tests)")
+    ap.add_argument("--offline-only", action="store_true", help="validate cache/alignment/manifests without model calls")
     args = ap.parse_args(argv)
-
-    project_root = args.project_root.resolve()
-    cfg_path = args.config if args.config.is_absolute() else project_root / args.config
-    cfg = _load_yaml_or_json(cfg_path)
+    cfg_path = args.config if args.config.is_absolute() else _ROOT / args.config
+    cfg = _load_config(cfg_path)
     if args.max_samples is not None:
-        cfg["max_samples"] = int(args.max_samples)
-    if args.random_seed is not None:
-        exp = cfg.get("experiment")
-        if not isinstance(exp, dict):
-            cfg["experiment"] = {}
-        cfg["experiment"]["random_seed"] = int(args.random_seed)
-
-    if args.strategies:
-        strategies = _parse_strategies_arg(args.strategies)
-    elif args.strategy:
-        strategies = _parse_strategies_arg(args.strategy)
+        cfg["max_samples"] = max(0, int(args.max_samples))
+    manifest_raw = str((cfg.get("e2_artifacts") or {}).get("pipeline_manifest_path") or "").strip()
+    if not manifest_raw:
+        raise ValueError("e2_artifacts.pipeline_manifest_path is required; latest-directory discovery is forbidden")
+    artifacts = artifacts_from_manifest(_ROOT, _resolve(_ROOT, manifest_raw))
+    if artifacts.dataset_name != str(cfg.get("dataset_name", "gsm8k")).lower():
+        raise ValueError("E2 manifest dataset does not match E3 config")
+    if artifacts.data_split != str(cfg.get("data_split", "test")).lower():
+        raise ValueError("E2 manifest split does not match E3 config")
+    if artifacts.segment_mode != str(cfg.get("step_segmentation_mode", "newline")):
+        raise ValueError("E2 manifest segment mode does not match E3 config")
+    run_base = _resolve(_ROOT, str(cfg.get("run_base_dir", "outputs/e3/runs")))
+    run_dir = args.run_dir if args.run_dir and args.run_dir.is_absolute() else (_ROOT / args.run_dir if args.run_dir else None)
+    run_dir = create_new_run_dir(run_base) if run_dir is None else create_new_run_dir(run_dir.parent, run_dir.name)
+    started = _utc()
+    (run_dir / "config_snapshot.yaml").write_text(cfg_path.read_text(encoding="utf-8"), encoding="utf-8")
+    api_log = run_dir / "api_failures.jsonl"
+    api_log.touch(exist_ok=False)
+    samples = _select_samples(cfg, artifacts, _ROOT)
+    ids = [str(s["sample_id"]) for s in samples]
+    models_json = _resolve(_ROOT, str(cfg.get("models_json", "src/shared/model/models.json")))
+    main_svc = ModelService(models_json, parse_model_ref(str(cfg.get("main_model_name", "model-4"))))
+    collab_svc = ModelService(models_json, parse_model_ref(str(cfg.get("collaborator_model_name", "model-5"))))
+    decode = _decode(cfg)
+    external_cache = args.solo_cache if args.solo_cache and args.solo_cache.is_absolute() else (_ROOT / args.solo_cache if args.solo_cache else None)
+    local_cache = run_dir / "solo_cache"
+    if external_cache and not args.rebuild_solo_cache:
+        cache = load_solo_cache(external_cache, ids)
+        shutil.copytree(external_cache, local_cache)
+        cache = load_solo_cache(local_cache, ids)
     else:
-        s = str(cfg.get("strategy", "solo"))
-        strategies = _parse_strategies_arg(s)
-
-    _e3_gsm = default_e3_gsm8k_data_path()
-    _default_e3_ds = _e3_gsm if _e3_gsm is not None else (_SRC / "shared" / "data" / "GSM8K_zh.json")
-    dataset_path = Path(str(cfg.get("dataset_path", _default_e3_ds)))
-    if not dataset_path.is_absolute():
-        dataset_path = project_root / dataset_path
-    question_key = str(cfg.get("question_key", "question"))
-    if question_key not in ("question", "question_zh"):
-        raise ValueError("question_key 须为 question 或 question_zh")
-
-    e2paths = _resolve_e2_paths(cfg, project_root)
-    if not e2paths.probe_resplit_path.is_file():
-        raise FileNotFoundError(f"缺少 probe_dataset_resplit: {e2paths.probe_resplit_path}")
-    test_id_source = ""
-    if cfg.get("split_path"):
-        sp = Path(cfg["split_path"]) if Path(str(cfg["split_path"])).is_absolute() else project_root / str(cfg["split_path"])
-        ids = load_test_ids_from_path(sp)
-        test_id_source = f"split_path:{sp.resolve()}"
-    elif cfg.get("test_ids_path"):
-        tp = Path(cfg["test_ids_path"]) if Path(str(cfg["test_ids_path"])).is_absolute() else project_root / str(cfg["test_ids_path"])
-        ids = load_test_ids_from_path(tp)
-        test_id_source = f"test_ids_path:{tp.resolve()}"
-    else:
-        ids = load_test_sample_ids_from_resplit(e2paths.probe_resplit_path)
-        test_id_source = f"probe_dataset_resplit:{e2paths.probe_resplit_path.resolve()}"
-
-    # 与 ``dataset_path`` 父目录（train/ 或 test/）对齐，避免 E2 仅在 train 池标注时 id 与 GSM8K test 行对不上
-    inferred = infer_split_for_e1_data_path(dataset_path, "test")  # type: ignore[arg-type]
-    split_name = str(cfg.get("data_split") or inferred)
-    if split_name not in ("train", "test"):
-        raise ValueError(f"data_split 须为 train 或 test，收到: {split_name!r}")
-    if split_name != inferred:
-        print(
-            f"[E3] 配置 data_split={split_name!r} 与路径推断 {inferred!r} 不一致，以配置为准（请确认与 E2 sample_id 同源）",
-            file=sys.stderr,
-            flush=True,
-        )
-    pool = load_gsm8k(dataset_path, split=split_name, pilot_n=None, question_key=question_key)  # type: ignore[arg-type]
-    for s in pool:
-        s["dataset_name"] = "gsm8k"
-    samples = _samples_for_ids(pool, ids)
-    if not samples:
-        raise RuntimeError("过滤后样本为空：请检查 test_ids 与 GSM8K test 是否对齐")
-
-    max_samples = cfg.get("max_samples")
-    n_take = len(samples) if max_samples is None else min(int(max_samples), len(samples))
-    eval_samples = samples[:n_take]
-
-    out_root = _resolve_output_root(cfg, project_root)
-    eval_export_dir: Path | None = None
-    if bool(cfg.get("save_eval_dataset", True)):
-        raw_eval = cfg.get("eval_dataset_dir")
-        if raw_eval:
-            eval_export_dir = Path(str(raw_eval))
-            if not eval_export_dir.is_absolute():
-                eval_export_dir = project_root / eval_export_dir
-        else:
-            eval_export_dir = out_root / "eval_test_set"
-        export_eval_test_set(
-            eval_export_dir,
-            eval_samples=eval_samples,
-            all_id_list=ids,
-            n_matched_full=len(samples),
-            cfg=cfg,
-            dataset_path=dataset_path,
-            e2paths=e2paths,
-            test_id_source=test_id_source,
-            strategies=strategies,
-        )
-        print(f"[E3] 已保存评测集快照目录: {eval_export_dir.resolve()}", flush=True)
-
-    preset = str(cfg.get("probe_feature_preset", "position_plus_length"))
-    feature_names = resolve_feature_preset(preset)
-    probe_pipeline = None
-    if "probe_top1_once" in strategies:
-        if not e2paths.probe_model_path.is_file():
-            raise FileNotFoundError(f"probe 模型不存在: {e2paths.probe_model_path}")
-        artifact = load_sklearn_probe(e2paths.probe_model_path)
-        probe_pipeline = artifact.pipeline
-        feature_names = artifact.feature_names
-
-    boundary_path = Path(str(cfg.get("boundary_labels_path", e2paths.e2_boundary_labels)))
-    if not boundary_path.is_absolute():
-        boundary_path = project_root / boundary_path
-    boundary_rows = _load_boundary_rows(boundary_path)
-
-    for st in strategies:
-        run_strategy_on_samples(
-            project_root=project_root,
-            cfg=cfg,
-            strategy=st,
-            samples=eval_samples,
-            e2paths=e2paths,
-            boundary_rows=boundary_rows,
-            probe_pipeline=probe_pipeline,
-            feature_names=feature_names,
-            eval_export_dir=eval_export_dir,
-        )
-        print(f"[E3] 完成策略 {st!r}", flush=True)
+        if args.offline_only:
+            raise FileNotFoundError("--offline-only requires --solo-cache")
+        cache = _generate_solo_cache(local_cache, samples, cfg=cfg, main=main_svc, decode=decode, api_log=api_log)
+        if cache.sample_ids != ids:
+            raise ValueError("generated Solo cache order mismatch")
+    alignment = E2AlignmentIndex(artifacts)
+    probe = load_sklearn_probe(artifacts.probe_model_path)
+    feature_names = tuple(probe.feature_names)
+    strategies = [args.strategy] if args.strategy else [x.strip() for x in args.strategies.split(",") if x.strip()]
+    seeds = [int(x.strip()) for x in args.random_seeds.split(",") if x.strip()]
+    manifest = {
+        "schema_version": "e3-run-v1", "started_at_utc": started, "ended_at_utc": None,
+        "git_commit": _git_commit(_ROOT), "run_dir": str(run_dir.resolve()),
+        "dataset": {"name": cfg.get("dataset_name"), "path": str(_resolve(_ROOT, cfg["dataset_path"]).resolve()), "split": cfg.get("data_split")},
+        "e2": {"pipeline_manifest": str(artifacts.manifest_path), "run_root": str(artifacts.run_root), "probe_resplit": str(artifacts.probe_resplit_path), "boundary_labels": str(artifacts.boundary_labels_path), "probe_model": str(artifacts.probe_model_path)},
+        "models": {"main": cfg.get("main_model_name"), "collaborator": cfg.get("collaborator_model_name")},
+        "segmentation": {"mode": cfg.get("step_segmentation_mode"), "max_tokens_per_step": cfg.get("max_tokens_per_step")},
+        "decode": decode.__dict__, "sample_ids": ids, "sample_ids_hash": _sample_ids_hash(ids),
+        "solo_cache_fingerprint": cache.fingerprint, "strategies": {}, "random_seeds": seeds,
+    }
+    (run_dir / "run_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    summaries: list[dict[str, Any]] = []
+    if not args.offline_only:
+        sample_index = {str(s["sample_id"]): s for s in samples}
+        for strategy in strategies:
+            strategy_seeds = seeds if strategy == "random_once" else [seeds[0] if seeds else 0]
+            for seed in strategy_seeds:
+                name = f"{strategy}/seed_{seed}" if strategy == "random_once" else strategy
+                try:
+                    summary = run_one_strategy(
+                        strategy=strategy, seed=seed, out_dir=run_dir / name, cache=cache, samples_by_id=sample_index,
+                        cfg=cfg, alignment=alignment, pipeline=probe.pipeline, feature_names=feature_names,
+                        main=main_svc, collab=collab_svc, decode=decode, api_log=api_log,
+                    )
+                    summaries.append(summary); manifest["strategies"][name] = summary["status"]
+                except Exception as exc:
+                    manifest["strategies"][name] = f"failed: {type(exc).__name__}: {exc}"
+                    with api_log.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps({"time": _utc(), "phase": name, "error": manifest["strategies"][name]}, ensure_ascii=False) + "\n")
+        _write_overall(run_dir, summaries)
+    validation = {
+        "solo_cache_valid": True, "solo_cache_fingerprint": cache.fingerprint,
+        "sample_order_valid": cache.sample_ids == ids, "num_samples": len(ids),
+        "e2_manifest_explicit": True, "dataset_match": True, "split_match": True, "segment_mode_match": True,
+        "random_once_aggregate": _random_aggregate(summaries),
+        "historical_output_root_untouched": str((_ROOT / "outputs/e3/gsm8k_qwen9b_qwen27b").resolve()),
+    }
+    (run_dir / "validation_report.json").write_text(json.dumps(validation, ensure_ascii=False, indent=2), encoding="utf-8")
+    manifest["ended_at_utc"] = _utc()
+    (run_dir / "run_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(run_dir)
     return 0
 
 

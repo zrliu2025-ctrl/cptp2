@@ -1,6 +1,4 @@
-"""
-E3 主模型 / 协作模型调用编排：solo、单次触发续写、full_collab 交错生成。
-"""
+"""E3 collaboration execution with explicit, testable termination semantics."""
 
 from __future__ import annotations
 
@@ -21,14 +19,15 @@ SegmentMode = Literal["newline", "newline_plus_sentence_split"]
 
 @dataclass
 class DecodeConfig:
-    """解码与长度上限（与 YAML 对齐）。"""
-
     temperature: float = 0.0
     top_p: float | None = None
     max_tokens_main: int = 2048
     max_tokens_collab: int = 512
     max_tokens_continue: int = 1536
     greedy_main: bool = True
+    max_full_steps: int = 32
+    max_full_total_tokens: int = 4096
+    max_empty_generations: int = 1
 
 
 @dataclass
@@ -41,8 +40,6 @@ class CollabCallRecord:
 
 @dataclass
 class RunTrace:
-    """单次样本策略运行的可落盘中间结果。"""
-
     solo_raw_response: str
     final_raw_response: str
     parsed_steps: list[ReasoningStep]
@@ -51,6 +48,16 @@ class RunTrace:
     main_extra_prompt_tokens: int
     main_extra_completion_tokens: int
     latency_ms: float
+    exit_reason: str = "completed"
+    parseable_final_answer: bool = False
+    api_error: str | None = None
+
+
+def _has_final_answer(text: str) -> bool:
+    if "####" not in (text or ""):
+        return False
+    tail = text.rsplit("####", 1)[1].strip()
+    return bool(tail and tail.splitlines()[0].strip())
 
 
 def _greedy_flag(cfg: DecodeConfig) -> bool:
@@ -58,242 +65,138 @@ def _greedy_flag(cfg: DecodeConfig) -> bool:
 
 
 def _main_generate(svc: ModelService, prompt: str, cfg: DecodeConfig) -> tuple[str, int, int]:
-    greedy = _greedy_flag(cfg)
     text, meta = svc.complete_chat(
-        [{"role": "user", "content": prompt}],
-        temperature=0.0 if greedy else float(cfg.temperature),
-        max_tokens=int(cfg.max_tokens_main),
-        top_p=cfg.top_p,
+        [{"role": "user", "content": prompt}], temperature=0.0 if _greedy_flag(cfg) else float(cfg.temperature),
+        max_tokens=int(cfg.max_tokens_main), top_p=cfg.top_p,
     )
     pt, ct = usage_to_int_pair(meta.get("usage"))
-    if pt + ct == 0:
-        ct = rough_token_estimate(text)
-        pt = rough_token_estimate(prompt)
-    return text, pt, ct
+    return text, pt or rough_token_estimate(prompt), ct or rough_token_estimate(text)
 
 
-def _collab_generate(svc: ModelService, user_prompt: str, cfg: DecodeConfig) -> tuple[str, int, int]:
+def _collab_generate(svc: ModelService, prompt: str, cfg: DecodeConfig) -> tuple[str, int, int]:
     text, meta = svc.complete_chat(
-        [{"role": "user", "content": user_prompt}],
-        temperature=float(cfg.temperature) if cfg.temperature > 0 else 0.3,
-        max_tokens=int(cfg.max_tokens_collab),
-        top_p=cfg.top_p,
+        [{"role": "user", "content": prompt}], temperature=float(cfg.temperature) if cfg.temperature > 0 else 0.3,
+        max_tokens=int(cfg.max_tokens_collab), top_p=cfg.top_p,
     )
     pt, ct = usage_to_int_pair(meta.get("usage"))
-    if pt + ct == 0:
-        ct = rough_token_estimate(text)
-        pt = rough_token_estimate(user_prompt)
-    return text, pt, ct
+    return text, pt or rough_token_estimate(prompt), ct or rough_token_estimate(text)
 
 
-def run_solo(
-    sample: GSM8KSample,
-    main: ModelService,
-    cfg: DecodeConfig,
-    *,
-    segment_mode: SegmentMode,
-    max_tokens_per_step: int,
-) -> RunTrace:
-    """仅主模型完整解题。"""
+def run_solo(sample: GSM8KSample, main: ModelService, cfg: DecodeConfig, *, segment_mode: SegmentMode, max_tokens_per_step: int) -> RunTrace:
     timer = LatencyTimer()
     prompt = build_main_trajectory_prompt(sample["question"])
-    raw, _, _ = _main_generate(main, prompt, cfg)
+    try:
+        raw, _, _ = _main_generate(main, prompt, cfg)
+        reason = "answer_detected" if _has_final_answer(raw) else ("empty_generation" if not raw.strip() else "completed_without_marker")
+        error = None
+    except Exception as exc:  # API failures are experiment records, not corrupt partial runs.
+        raw, reason, error = "", "api_error", f"{type(exc).__name__}: {exc}"
     steps = segment_raw_response(raw, max_tokens_per_step=max_tokens_per_step, mode=segment_mode)
-    return RunTrace(
-        solo_raw_response=raw,
-        final_raw_response=raw,
-        parsed_steps=steps,
-        trigger=None,
-        collab_records=[],
-        main_extra_prompt_tokens=0,
-        main_extra_completion_tokens=0,
-        latency_ms=timer.ms(),
-    )
-
-
-def _messages_assistant_prefix(svc: ModelService, assistant_prefix: str) -> list[dict[str, str]]:
-    return [
-        {"role": "user", "content": svc.user_prompt_for_prefix or ""},
-        {"role": "assistant", "content": assistant_prefix},
-    ]
-
-
-def _continue_one_line(
-    main: ModelService,
-    assistant_prefix: str,
-    cfg: DecodeConfig,
-) -> tuple[str, int, int]:
-    """与 ``continue_from_prefix(..., stop=['\\\\n'])`` 等价，并返回 usage。"""
-    greedy = _greedy_flag(cfg)
-    text, meta = main.complete_chat(
-        _messages_assistant_prefix(main, assistant_prefix),
-        temperature=0.0 if greedy else float(cfg.temperature),
-        max_tokens=512,
-        top_p=cfg.top_p,
-        stop=["\n"],
-    )
-    pt, ct = usage_to_int_pair(meta.get("usage"))
-    if pt + ct == 0:
-        ct = rough_token_estimate(text)
-        pt = rough_token_estimate(main.user_prompt_for_prefix or "") + rough_token_estimate(assistant_prefix)
-    return text, pt, ct
+    return RunTrace(raw, raw, steps, None, [], 0, 0, timer.ms(), reason, _has_final_answer(raw), error)
 
 
 def run_trigger_once_then_continue(
-    sample: GSM8KSample,
-    main: ModelService,
-    collab: ModelService,
-    cfg: DecodeConfig,
-    *,
-    segment_mode: SegmentMode,
-    max_tokens_per_step: int,
-    trigger: TriggerSelection,
-    solo_raw_precomputed: str | None = None,
-    parsed_steps_precomputed: list[ReasoningStep] | None = None,
+    sample: GSM8KSample, main: ModelService, collab: ModelService, cfg: DecodeConfig, *,
+    segment_mode: SegmentMode, max_tokens_per_step: int, trigger: TriggerSelection,
+    solo_raw_precomputed: str, parsed_steps_precomputed: list[ReasoningStep],
 ) -> RunTrace:
-    """
-    主模型先完整生成 → 按触发步调用协作模型 → 主模型续写完成。
-    ``trigger.selected_step`` 为 ``None`` 时退化为不再协作（等同 solo 输出）。
-
-    若传入 ``solo_raw_precomputed`` 与 ``parsed_steps_precomputed``，则跳过首次主模型全量生成
-    （避免与外层触发选择重复计费）。
-    """
+    """Apply one collaboration to the frozen Solo path; never regenerate the Solo baseline."""
     timer = LatencyTimer()
-    q = sample["question"]
-    base_prompt = build_main_trajectory_prompt(q)
-    if solo_raw_precomputed is not None and parsed_steps_precomputed is not None:
-        solo_raw = solo_raw_precomputed
-        steps = parsed_steps_precomputed
-    else:
-        solo_raw, _, _ = _main_generate(main, base_prompt, cfg)
-        steps = segment_raw_response(solo_raw, max_tokens_per_step=max_tokens_per_step, mode=segment_mode)
-    collab_records: list[CollabCallRecord] = []
-    main_pt_extra = 0
-    main_ct_extra = 0
-
+    solo_raw, steps = solo_raw_precomputed, parsed_steps_precomputed
     if trigger.selected_step is None or not steps:
-        return RunTrace(
-            solo_raw_response=solo_raw,
-            final_raw_response=solo_raw,
-            parsed_steps=steps,
-            trigger=trigger,
-            collab_records=[],
-            main_extra_prompt_tokens=0,
-            main_extra_completion_tokens=0,
-            latency_ms=timer.ms(),
-        )
-
+        return RunTrace(solo_raw, solo_raw, steps, trigger, [], 0, 0, timer.ms(), "no_trigger", _has_final_answer(solo_raw))
     t = int(trigger.selected_step)
     if t < 0 or t >= len(steps):
-        return RunTrace(
-            solo_raw_response=solo_raw,
-            final_raw_response=solo_raw,
-            parsed_steps=steps,
-            trigger=trigger,
-            collab_records=[],
-            main_extra_prompt_tokens=0,
-            main_extra_completion_tokens=0,
-            latency_ms=timer.ms(),
-        )
+        return RunTrace(solo_raw, solo_raw, steps, trigger, [], 0, 0, timer.ms(), "invalid_trigger", _has_final_answer(solo_raw))
+    q = sample["question"]
+    prefix_before = steps_to_prefix(steps, t)
+    current = str(steps[t]["step_text"])
+    records: list[CollabCallRecord] = []
+    try:
+        cp = collaborator_user_prompt(question=q, reasoning_prefix=prefix_before, current_step=current)
+        feedback, cpt, cct = _collab_generate(collab, cp, cfg)
+        records.append(CollabCallRecord(cpt, cct, feedback, cp))
+        reasoning = steps_to_prefix(steps, t + 1)
+        mp = main_continue_user_prompt(question=q, reasoning_prefix=reasoning, assistant_feedback=feedback)
+        cont, mpt, mct = _main_generate(main, mp, replace(cfg, max_tokens_main=cfg.max_tokens_continue))
+        final = f"{reasoning}\n{cont}".strip() + "\n"
+        reason = "answer_detected" if _has_final_answer(final) else ("empty_generation" if not cont.strip() else "completed_without_marker")
+        return RunTrace(solo_raw, final, steps, trigger, records, mpt, mct, timer.ms(), reason, _has_final_answer(final))
+    except Exception as exc:
+        return RunTrace(solo_raw, solo_raw, steps, trigger, records, 0, 0, timer.ms(), "api_error", _has_final_answer(solo_raw), f"{type(exc).__name__}: {exc}")
 
-    reasoning_prefix = steps_to_prefix(steps, t)
-    current_step = str(steps[t]["step_text"])
-    cu = collaborator_user_prompt(question=q, reasoning_prefix=reasoning_prefix, current_step=current_step)
-    fb, cpt, cct = _collab_generate(collab, cu, cfg)
-    collab_records.append(
-        CollabCallRecord(
-            collab_prompt_tokens=cpt,
-            collab_output_tokens=cct,
-            feedback_text=fb,
-            collab_user_prompt=cu,
-        )
+
+def _continue_full_step(main: ModelService, *, question: str, main_prefix: str, feedback: str | None, cfg: DecodeConfig) -> tuple[str, int, int]:
+    # Feedback is user-side context. It is never appended to the assistant prefix.
+    prompt = (
+        f"Problem:\n{question}\n\nReasoning produced by you so far:\n{main_prefix or '(none)'}\n\n"
+        + (f"External advice for the next step:\n{feedback}\n\n" if feedback else "")
+        + "Produce exactly the next reasoning step. If the solution is complete, end with `#### <answer>`."
     )
-
-    reasoning_so_far = steps_to_prefix(steps, t + 1)
-    mu = main_continue_user_prompt(question=q, reasoning_prefix=reasoning_so_far, assistant_feedback=fb)
-    cont_decode = replace(cfg, max_tokens_main=cfg.max_tokens_continue)
-    cont, mpt, mct = _main_generate(main, mu, cont_decode)
-    main_pt_extra += mpt
-    main_ct_extra += mct
-    final_raw = f"{reasoning_so_far}\n{cont}".strip() + "\n"
-
-    return RunTrace(
-        solo_raw_response=solo_raw,
-        final_raw_response=final_raw,
-        parsed_steps=steps,
-        trigger=trigger,
-        collab_records=collab_records,
-        main_extra_prompt_tokens=main_pt_extra,
-        main_extra_completion_tokens=main_ct_extra,
-        latency_ms=timer.ms(),
+    text, meta = main.complete_chat(
+        [{"role": "user", "content": prompt}], temperature=0.0 if _greedy_flag(cfg) else float(cfg.temperature),
+        max_tokens=min(512, int(cfg.max_tokens_continue)), top_p=cfg.top_p, stop=None,
     )
+    pt, ct = usage_to_int_pair(meta.get("usage"))
+    return text, pt or rough_token_estimate(prompt), ct or rough_token_estimate(text)
 
 
 def run_full_collaborative(
-    sample: GSM8KSample,
-    main: ModelService,
-    collab: ModelService,
-    cfg: DecodeConfig,
-    *,
-    segment_mode: SegmentMode,
-    max_tokens_per_step: int,
-    max_line_steps: int = 128,
+    sample: GSM8KSample, main: ModelService, collab: ModelService, cfg: DecodeConfig, *,
+    segment_mode: SegmentMode, max_tokens_per_step: int,
+    solo_raw_precomputed: str, parsed_steps_precomputed: list[ReasoningStep],
 ) -> RunTrace:
-    """
-    每一步：主模型续写一行 → 协作建议写入 assistant 前缀 → 循环直至出现 ``####`` 或步数上限。
-
-    另：单独跑一次 solo 轨迹用于 ``solo_pred``（与本策略的最终轨迹独立）。
-    """
+    """Interleave main/collaborator calls with bounded steps and tokens, using frozen Solo only for comparison."""
     timer = LatencyTimer()
     q = sample["question"]
-    base_prompt = build_main_trajectory_prompt(q)
-    main.user_prompt_for_prefix = base_prompt
-    solo_raw, _, _ = _main_generate(main, base_prompt, cfg)
-
-    collab_records: list[CollabCallRecord] = []
-    main_pt_extra = 0
-    main_ct_extra = 0
-    prefix = ""
-
-    for _ in range(max_line_steps):
-        chunk, lpt, lct = _continue_one_line(main, prefix, cfg)
-        main_pt_extra += lpt
-        main_ct_extra += lct
-        line = (chunk or "").split("\n", 1)[0].rstrip("\r")
-        if not line.strip():
+    prefix, feedback = "", None
+    records: list[CollabCallRecord] = []
+    main_pt = main_ct = total_tokens = 0
+    empty_count = 0
+    exit_reason, api_error = "max_steps", None
+    for _ in range(max(1, cfg.max_full_steps)):
+        try:
+            chunk, pt, ct = _continue_full_step(main, question=q, main_prefix=prefix, feedback=feedback, cfg=cfg)
+        except Exception as exc:
+            exit_reason, api_error = "api_error", f"{type(exc).__name__}: {exc}"
             break
-        old_prefix = prefix
-        prefix = prefix + line + "\n"
-        if "####" in line:
+        main_pt += pt
+        main_ct += ct
+        total_tokens += pt + ct
+        cleaned = (chunk or "").strip()
+        if not cleaned:
+            empty_count += 1
+            if empty_count >= max(1, cfg.max_empty_generations):
+                exit_reason = "empty_generation"
+                break
+            continue
+        empty_count = 0
+        # Keep only model-authored content in its prefix. Repeated chunks terminate safely.
+        if cleaned in {x.strip() for x in prefix.splitlines() if x.strip()}:
+            exit_reason = "repeated_generation"
             break
-
-        reasoning_prefix = old_prefix.rstrip("\n")
-        cu = collaborator_user_prompt(question=q, reasoning_prefix=reasoning_prefix, current_step=line)
-        fb, cpt, cct = _collab_generate(collab, cu, cfg)
-        collab_records.append(
-            CollabCallRecord(
-                collab_prompt_tokens=cpt,
-                collab_output_tokens=cct,
-                feedback_text=fb,
-                collab_user_prompt=cu,
-            )
-        )
-        prefix = prefix + "[Collaborator]\n" + fb.strip() + "\n"
-
-    final_raw = prefix
-    steps = segment_raw_response(final_raw, max_tokens_per_step=max_tokens_per_step, mode=segment_mode)
+        prefix = f"{prefix.rstrip()}\n{cleaned}".strip()
+        if _has_final_answer(prefix):
+            exit_reason = "answer_detected"
+            break
+        if total_tokens >= cfg.max_full_total_tokens:
+            exit_reason = "max_tokens"
+            break
+        try:
+            cp = collaborator_user_prompt(question=q, reasoning_prefix=prefix, current_step=cleaned)
+            feedback, cpt, cct = _collab_generate(collab, cp, cfg)
+            records.append(CollabCallRecord(cpt, cct, feedback, cp))
+            total_tokens += cpt + cct
+        except Exception as exc:
+            exit_reason, api_error = "api_error", f"{type(exc).__name__}: {exc}"
+            break
+        if total_tokens >= cfg.max_full_total_tokens:
+            exit_reason = "max_tokens"
+            break
+    final = prefix + ("\n" if prefix else "")
+    steps = segment_raw_response(final, max_tokens_per_step=max_tokens_per_step, mode=segment_mode)
+    trigger = TriggerSelection(None, list(range(len(records))), "full_collaboration_state_machine", float(len(records)))
     return RunTrace(
-        solo_raw_response=solo_raw,
-        final_raw_response=final_raw,
-        parsed_steps=steps,
-        trigger=TriggerSelection(
-            selected_step=None,
-            candidate_steps=list(range(len(collab_records))),
-            selection_reason="full_collab_per_step",
-            trigger_score=float(len(collab_records)),
-        ),
-        collab_records=collab_records,
-        main_extra_prompt_tokens=main_pt_extra,
-        main_extra_completion_tokens=main_ct_extra,
-        latency_ms=timer.ms(),
+        solo_raw_precomputed, final, steps, trigger, records, main_pt, main_ct, timer.ms(),
+        exit_reason, _has_final_answer(final), api_error,
     )
