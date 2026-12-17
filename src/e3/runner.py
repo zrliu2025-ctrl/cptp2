@@ -34,7 +34,7 @@ from e3.collaborator import DecodeConfig, run_full_collaborative, run_trigger_on
 from e3.discovery import load_test_sample_ids_from_resplit, parse_model_ref  # noqa: E402
 from e3.metrics import flip_type_for, is_correct  # noqa: E402
 from e3.strategies import (  # noqa: E402
-    StrategyName, TriggerSelection, select_fixed_middle_once, select_heuristic_entropy_once,
+    StrategyName, TriggerSelection, select_fixed_first_once, select_fixed_middle_once, select_heuristic_entropy_once,
     select_offline_e2_risk_once, select_oracle_middle_fallback_once, select_oracle_once,
     select_random_once,
 )
@@ -147,7 +147,7 @@ def _generate_solo_cache(
 
 def _selection(
     strategy: str, row: dict[str, Any], alignments: list[Any], rng: random.Random,
-    pipeline: Any, feature_names: tuple[str, ...], oracle_target: str,
+    pipeline: Any, feature_names: tuple[str, ...], oracle_target: str, risk_threshold: float,
 ) -> TriggerSelection:
     steps = list(row["parsed_steps"])
     texts = [str(x.get("step_text", "")) for x in steps]
@@ -157,10 +157,15 @@ def _selection(
         return select_random_once(len(steps), rng)
     if strategy == "fixed_middle_once":
         return select_fixed_middle_once(len(steps))
+    if strategy == "fixed_first_once":
+        return select_fixed_first_once(len(steps))
     if strategy == "heuristic_entropy_once":
         return select_heuristic_entropy_once(texts)
     if strategy in ("offline_e2_risk_once", "probe_top1_once"):
-        return select_offline_e2_risk_once(alignments, pipeline=pipeline, feature_names=feature_names)
+        return select_offline_e2_risk_once(
+            alignments, pipeline=pipeline, feature_names=feature_names,
+            risk_threshold=risk_threshold,
+        )
     if strategy in ("oracle_once", "oracle_boundary_once"):
         return select_oracle_once(alignments, oracle_target)
     if strategy == "oracle_middle_fallback_once":
@@ -178,6 +183,28 @@ def _mcnemar_exact(w2r: int, r2w: int) -> float:
     return min(1.0, 2.0 * tail)
 
 
+def _oracle_category(alignments: Sequence[Any], oracle_target: str) -> str:
+    def positive(a: Any) -> bool:
+        row = a.boundary_row or {}
+        boundary = int(row.get("boundary_label", 0) or 0) == 1
+        fate = int(row.get("fate_critical_label", 0) or 0) == 1
+        if oracle_target == "boundary":
+            return boundary
+        if oracle_target == "fate_critical":
+            return fate
+        return fate or boundary
+    positive_any = any(positive(a) for a in alignments)
+    positive_aligned = any(a.aligned and positive(a) for a in alignments)
+    all_aligned = bool(alignments) and all(a.aligned for a in alignments)
+    if positive_aligned:
+        return "positive_aligned"
+    if positive_any:
+        return "positive_unaligned"
+    if all_aligned:
+        return "no_positive_aligned"
+    return "no_positive_with_alignment_failure"
+
+
 def summarize_rows(strategy: str, rows: Sequence[dict[str, Any]], *, oracle_target: str) -> dict[str, Any]:
     n = len(rows)
     final_correct = sum(bool(r["final_correct"]) for r in rows)
@@ -186,11 +213,22 @@ def summarize_rows(strategy: str, rows: Sequence[dict[str, Any]], *, oracle_targ
     r2w = sum(r["flip_type"] == "right_to_wrong" for r in rows)
     solo_wrong = n - solo_correct
     triggered_solo_right = sum(bool(r["triggered"]) and bool(r["solo_correct"]) for r in rows)
-    aligned_trigger = [r for r in rows if r["triggered"] and r["trigger_alignment_success"]]
+    alignment_applicable = strategy not in ("solo", "full_collab")
+    aligned_trigger = [r for r in rows if r["triggered"] and r["trigger_alignment_success"]] if alignment_applicable else []
     boundary_hits = sum(r.get("boundary_label_at_trigger") == 1 for r in aligned_trigger)
     fate_hits = sum(r.get("fate_critical_label_at_trigger") == 1 for r in aligned_trigger)
+    label_pair_counts = {
+        "both_positive": sum(r.get("boundary_label_at_trigger") == 1 and r.get("fate_critical_label_at_trigger") == 1 for r in aligned_trigger),
+        "boundary_only": sum(r.get("boundary_label_at_trigger") == 1 and r.get("fate_critical_label_at_trigger") == 0 for r in aligned_trigger),
+        "fate_only": sum(r.get("boundary_label_at_trigger") == 0 and r.get("fate_critical_label_at_trigger") == 1 for r in aligned_trigger),
+        "neither": sum(r.get("boundary_label_at_trigger") == 0 and r.get("fate_critical_label_at_trigger") == 0 for r in aligned_trigger),
+    }
     no_positive = sum(r.get("oracle_positive_available") is False for r in rows)
     mismatch = sum(not bool(r.get("all_steps_aligned")) for r in rows)
+    actual_collaborations = sum(int(r.get("actual_collaboration_count", 0) or 0) for r in rows)
+    actual_collab_samples = sum(int(r.get("actual_collaboration_count", 0) or 0) > 0 for r in rows)
+    triggered = [r for r in rows if r["triggered"]]
+    trigger_alignment_failures = sum(not bool(r.get("trigger_alignment_success")) for r in triggered) if alignment_applicable else 0
     exits: dict[str, int] = {}
     for r in rows:
         exits[r["exit_reason"]] = exits.get(r["exit_reason"], 0) + 1
@@ -202,13 +240,19 @@ def summarize_rows(strategy: str, rows: Sequence[dict[str, Any]], *, oracle_targ
         "damage_rate": r2w / solo_correct if solo_correct else None,
         "damage_rate_among_triggered_solo_correct": r2w / triggered_solo_right if triggered_solo_right else None,
         "mcnemar_exact_pvalue": _mcnemar_exact(w2r, r2w),
-        "triggered_samples": sum(bool(r["triggered"]) for r in rows),
+        "triggered_samples": len(triggered),
+        "actual_collaboration_samples": actual_collab_samples,
+        "actual_collaboration_count": actual_collaborations,
+        "mean_collaborations_per_sample": actual_collaborations / n if n else None,
         "aligned_trigger_samples": len(aligned_trigger),
-        "aligned_trigger_ratio": len(aligned_trigger) / n if n else None,
+        "aligned_trigger_ratio": (len(aligned_trigger) / n if n else None) if alignment_applicable else None,
+        "trigger_alignment_rate_among_triggered": (len(aligned_trigger) / len(triggered) if triggered else None) if alignment_applicable else None,
+        "trigger_alignment_failure_count": trigger_alignment_failures,
         "boundary_hit_count": boundary_hits,
         "boundary_hit_rate": boundary_hits / len(aligned_trigger) if aligned_trigger else None,
         "fate_critical_hit_count": fate_hits,
         "fate_critical_hit_rate": fate_hits / len(aligned_trigger) if aligned_trigger else None,
+        "trigger_label_pair_counts": label_pair_counts,
         "samples_without_positive_label": no_positive,
         "feature_or_label_alignment_failures": mismatch,
         "feature_or_label_alignment_failure_rate": mismatch / n if n else None,
@@ -218,12 +262,25 @@ def summarize_rows(strategy: str, rows: Sequence[dict[str, Any]], *, oracle_targ
         "limit_exit_rate": (exits.get("max_steps", 0) + exits.get("max_tokens", 0)) / n if n else None,
         "api_error_count": exits.get("api_error", 0),
         "parseable_final_answer_rate": sum(bool(r["parseable_final_answer"]) for r in rows) / n if n else None,
+        "fallback_extracted_accuracy": sum(bool(r.get("fallback_extracted_correct")) for r in rows) / n if n else None,
     }
     covered = [r for r in rows if r.get("oracle_positive_available") is True]
     uncovered = [r for r in rows if r.get("oracle_positive_available") is False]
     if strategy.startswith("oracle"):
         summary["oracle_covered"] = {"n": len(covered), "accuracy": sum(bool(r["final_correct"]) for r in covered) / len(covered) if covered else None}
         summary["oracle_uncovered"] = {"n": len(uncovered), "accuracy": sum(bool(r["final_correct"]) for r in uncovered) / len(uncovered) if uncovered else None}
+        categories: dict[str, dict[str, Any]] = {}
+        for name in (
+            "positive_aligned", "positive_unaligned", "no_positive_aligned",
+            "no_positive_with_alignment_failure",
+        ):
+            subset = [r for r in rows if r.get("oracle_category") == name]
+            categories[name] = {
+                "n": len(subset),
+                "accuracy": sum(bool(r["final_correct"]) for r in subset) / len(subset) if subset else None,
+            }
+        summary["oracle_mutually_exclusive_groups"] = categories
+        summary["oracle_groups_partition_all_samples"] = sum(x["n"] for x in categories.values()) == n
     return summary
 
 
@@ -231,6 +288,7 @@ def run_one_strategy(
     *, strategy: str, seed: int, out_dir: Path, cache: SoloCache, samples_by_id: dict[str, dict[str, Any]],
     cfg: dict[str, Any], alignment: E2AlignmentIndex, pipeline: Any, feature_names: tuple[str, ...],
     main: ModelService, collab: ModelService, decode: DecodeConfig, api_log: Path,
+    risk_threshold: float = 0.0,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=False)
     rng = random.Random(seed)
@@ -240,7 +298,7 @@ def run_one_strategy(
         sid = str(base["sample_id"])
         sample = samples_by_id[sid]
         aligns = alignment.align_all(base, dataset_name=str(cfg.get("dataset_name", "gsm8k")), segment_mode=str(cfg.get("step_segmentation_mode", "newline")))
-        sel = _selection(strategy, base, aligns, rng, pipeline, feature_names, oracle_target)
+        sel = _selection(strategy, base, aligns, rng, pipeline, feature_names, oracle_target, risk_threshold)
         if strategy == "solo":
             trace = None
             final_raw, exit_reason, parseable, api_error, collab_records, main_pt, main_ct = (
@@ -266,15 +324,21 @@ def run_one_strategy(
         if api_error:
             with api_log.open("a", encoding="utf-8") as f:
                 f.write(json.dumps({"time": _utc(), "phase": strategy, "sample_id": sid, "error": api_error}, ensure_ascii=False) + "\n")
-        pred, correct = is_correct(final_raw, sample)
+        pred, fallback_correct = is_correct(final_raw, sample)
+        # Official E3 accuracy is strict: a model answer without the required
+        # GSM8K `####` terminator is unparseable and therefore incorrect.
+        correct = bool(parseable and fallback_correct)
         selected_alignment = next((a for a in aligns if a.step_index == sel.selected_step), None)
         label = selected_alignment.boundary_row if selected_alignment and selected_alignment.aligned else None
         row = {
             "sample_id": sid, "strategy": strategy, "random_seed": seed,
             "solo_pred": base["pred_normalized"], "solo_correct": bool(base["correct"]),
             "solo_trajectory_fingerprint": base["trajectory_fingerprint"],
-            "final_pred": pred, "final_correct": correct, "flip_type": flip_type_for(bool(base["correct"]), correct),
-            "triggered": strategy == "full_collab" or sel.selected_step is not None,
+            "final_pred": pred if parseable else "", "fallback_extracted_pred": pred,
+            "fallback_extracted_correct": fallback_correct,
+            "final_correct": correct, "flip_type": flip_type_for(bool(base["correct"]), correct),
+            "strategy_invoked": strategy != "solo",
+            "triggered": bool(collab_records),
             "selected_step": sel.selected_step, "selection_reason": sel.selection_reason, "trigger_score": sel.trigger_score,
             "strategy_label": sel.strategy_label, "all_steps_aligned": all(a.aligned for a in aligns),
             "alignment_failure_reasons": sorted({a.reason for a in aligns if not a.aligned}),
@@ -283,6 +347,7 @@ def run_one_strategy(
             "boundary_label_at_trigger": int(label.get("boundary_label")) if label and label.get("boundary_label") is not None else None,
             "fate_critical_label_at_trigger": int(label.get("fate_critical_label")) if label and label.get("fate_critical_label") is not None else None,
             "oracle_positive_available": sel.oracle_positive_available,
+            "oracle_category": _oracle_category(aligns, oracle_target) if strategy.startswith("oracle") else None,
             "actual_collaboration_count": len(collab_records), "exit_reason": exit_reason,
             "main_prompt_tokens": main_pt, "main_completion_tokens": main_ct,
             "collaborator_prompt_tokens": sum(x.collab_prompt_tokens for x in collab_records),
@@ -296,19 +361,20 @@ def run_one_strategy(
         for row in results:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
     summary = summarize_rows(strategy, results, oracle_target=oracle_target)
-    summary.update({"random_seed": seed, "solo_cache_fingerprint": cache.fingerprint, "status": "completed_with_api_errors" if summary["api_error_count"] else "completed"})
+    summary.update({"random_seed": seed, "risk_threshold": risk_threshold if strategy == "offline_e2_risk_once" else None,
+                    "solo_cache_fingerprint": cache.fingerprint, "status": "completed_with_api_errors" if summary["api_error_count"] else "completed"})
     (out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return summary
 
 
 def _write_overall(run_dir: Path, summaries: Sequence[dict[str, Any]]) -> None:
-    fields = ["strategy", "random_seed", "num_samples", "accuracy", "solo_accuracy", "accuracy_delta", "wrong_to_right_count", "right_to_wrong_count", "net_corrections", "repair_rate", "damage_rate", "aligned_trigger_ratio", "boundary_hit_rate", "fate_critical_hit_rate", "normal_end_rate", "limit_exit_rate", "api_error_count"]
+    fields = ["strategy", "random_seed", "risk_threshold", "num_samples", "accuracy", "fallback_extracted_accuracy", "parseable_final_answer_rate", "solo_accuracy", "accuracy_delta", "wrong_to_right_count", "right_to_wrong_count", "net_corrections", "repair_rate", "damage_rate", "triggered_samples", "actual_collaboration_samples", "actual_collaboration_count", "aligned_trigger_ratio", "trigger_alignment_rate_among_triggered", "boundary_hit_rate", "fate_critical_hit_rate", "normal_end_rate", "limit_exit_rate", "api_error_count"]
     with (run_dir / "overall_comparison.csv").open("x", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore"); w.writeheader(); w.writerows(summaries)
-    lines = ["| strategy | seed | accuracy | solo | delta | W2R | R2W | net | boundary hit | fate hit |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    lines = ["| strategy | seed | threshold | strict accuracy | fallback accuracy | parseable | solo | delta | W2R | R2W | net | actual collab samples |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for s in summaries:
         fmt = lambda x: "" if x is None else f"{float(x):.4f}"
-        lines.append(f"| {s['strategy']} | {s['random_seed']} | {fmt(s['accuracy'])} | {fmt(s['solo_accuracy'])} | {fmt(s['accuracy_delta'])} | {s['wrong_to_right_count']} | {s['right_to_wrong_count']} | {s['net_corrections']} | {fmt(s['boundary_hit_rate'])} | {fmt(s['fate_critical_hit_rate'])} |")
+        lines.append(f"| {s['strategy']} | {s['random_seed']} | {fmt(s.get('risk_threshold'))} | {fmt(s['accuracy'])} | {fmt(s.get('fallback_extracted_accuracy'))} | {fmt(s.get('parseable_final_answer_rate'))} | {fmt(s['solo_accuracy'])} | {fmt(s['accuracy_delta'])} | {s['wrong_to_right_count']} | {s['right_to_wrong_count']} | {s['net_corrections']} | {s.get('actual_collaboration_samples', 0)} |")
     (run_dir / "overall_comparison.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -319,9 +385,9 @@ def _random_aggregate(summaries: Sequence[dict[str, Any]]) -> dict[str, Any] | N
     vals = [float(s["accuracy"]) for s in rows if s.get("accuracy") is not None]
     if not vals:
         return None
-    sd = pstdev(vals) if len(vals) > 1 else 0.0
-    half = 1.96 * sd / math.sqrt(len(vals)) if vals else 0.0
-    return {"n_seeds": len(vals), "seeds": [s["random_seed"] for s in rows], "accuracy_mean": mean(vals), "accuracy_std": sd, "accuracy_min": min(vals), "accuracy_max": max(vals), "accuracy_ci95": [mean(vals) - half, mean(vals) + half]}
+    sd = pstdev(vals) if len(vals) > 1 else None
+    half = 1.96 * sd / math.sqrt(len(vals)) if sd is not None else None
+    return {"n_seeds": len(vals), "seeds": [s["random_seed"] for s in rows], "accuracy_mean": mean(vals), "accuracy_std": sd, "accuracy_min": min(vals), "accuracy_max": max(vals), "accuracy_ci95": [mean(vals) - half, mean(vals) + half] if half is not None else None, "ci95_available": len(vals) > 1}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -330,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--strategies", default="solo,random_once,fixed_middle_once,offline_e2_risk_once,oracle_once,full_collab")
     ap.add_argument("--strategy", default=None)
     ap.add_argument("--random-seeds", default="0")
+    ap.add_argument("--risk-thresholds", default=None, help="comma-separated offline E2 risk thresholds")
     ap.add_argument("--run-dir", type=Path, default=None)
     ap.add_argument("--solo-cache", type=Path, default=None)
     ap.add_argument("--rebuild-solo-cache", action="store_true")
@@ -380,6 +447,8 @@ def main(argv: list[str] | None = None) -> int:
     feature_names = tuple(probe.feature_names)
     strategies = [args.strategy] if args.strategy else [x.strip() for x in args.strategies.split(",") if x.strip()]
     seeds = [int(x.strip()) for x in args.random_seeds.split(",") if x.strip()]
+    threshold_text = args.risk_thresholds or str(cfg.get("offline_e2_risk_thresholds", "0.0,0.01,0.1,0.5,0.9"))
+    risk_thresholds = [float(x.strip()) for x in threshold_text.split(",") if x.strip()]
     manifest = {
         "schema_version": "e3-run-v1", "started_at_utc": started, "ended_at_utc": None,
         "git_commit": _git_commit(_ROOT), "run_dir": str(run_dir.resolve()),
@@ -389,20 +458,30 @@ def main(argv: list[str] | None = None) -> int:
         "segmentation": {"mode": cfg.get("step_segmentation_mode"), "max_tokens_per_step": cfg.get("max_tokens_per_step")},
         "decode": decode.__dict__, "sample_ids": ids, "sample_ids_hash": _sample_ids_hash(ids),
         "solo_cache_fingerprint": cache.fingerprint, "strategies": {}, "random_seeds": seeds,
+        "offline_e2_risk_thresholds": risk_thresholds, "official_accuracy_requires_answer_marker": True,
     }
     (run_dir / "run_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     summaries: list[dict[str, Any]] = []
     if not args.offline_only:
         sample_index = {str(s["sample_id"]): s for s in samples}
         for strategy in strategies:
-            strategy_seeds = seeds if strategy == "random_once" else [seeds[0] if seeds else 0]
-            for seed in strategy_seeds:
-                name = f"{strategy}/seed_{seed}" if strategy == "random_once" else strategy
+            variants = [(seed, None) for seed in (seeds if strategy == "random_once" else [seeds[0] if seeds else 0])]
+            if strategy == "offline_e2_risk_once":
+                variants = [(seeds[0] if seeds else 0, threshold) for threshold in risk_thresholds]
+            for seed, threshold in variants:
+                if strategy == "random_once":
+                    name = f"{strategy}/seed_{seed}"
+                elif strategy == "offline_e2_risk_once":
+                    label = format(float(threshold), ".6g").replace("-", "m").replace(".", "p")
+                    name = f"{strategy}/threshold_{label}"
+                else:
+                    name = strategy
                 try:
                     summary = run_one_strategy(
                         strategy=strategy, seed=seed, out_dir=run_dir / name, cache=cache, samples_by_id=sample_index,
                         cfg=cfg, alignment=alignment, pipeline=probe.pipeline, feature_names=feature_names,
                         main=main_svc, collab=collab_svc, decode=decode, api_log=api_log,
+                        risk_threshold=float(threshold or 0.0),
                     )
                     summaries.append(summary); manifest["strategies"][name] = summary["status"]
                 except Exception as exc:

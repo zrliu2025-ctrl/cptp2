@@ -1,0 +1,25 @@
+{
+  "schema_version": "cptp-v2-b2-utility-probe-v1",
+  "lambda_damage": 1.0,
+  "feature_source": "question_prefix_step_text_only_no_rollout_statistics",
+  "n_train_rows": 1198,
+  "n_test_rows": 300,
+  "n_train_samples": 400,
+  "n_test_samples": 100,
+  "sample_overlap_count": 0,
+  "gain": {
+    "positive_count": 14,
+    "prevalence": 0.04666666666666667,
+    "roc_auc": 0.6254995004995005,
+    "average_precision": 0.0690118984353279
+  },
+  "damage": {
+    "positive_count": 5,
+    "prevalence": 0.016666666666666666,
+    "roc_auc": 0.5206779661016949,
+    "average_precision": 0.05031424158860394
+  },
+  "top_10pct_steps": 30,
+  "top_10pct_realized_net_gain_mean": -0.022222222222222223,
+  "all_realized_net_gain_mean": 0.018888888888888886
+}

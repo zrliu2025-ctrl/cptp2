@@ -1,0 +1,10 @@
+{
+  "3": {
+    "url": "http://<edge-host>:<port>/v1/chat/completions",
+    "model": "qwen35-9b-q8kxl"
+  },
+  "6": {
+    "url": "http://<remote-host>:<port>/v1/chat/completions",
+    "model": "qwen35-27b-q6kxl-5090"
+  }
+}

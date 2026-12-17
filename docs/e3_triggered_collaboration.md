@@ -2,6 +2,8 @@
 
 E3 使用一次生成、只读复用的 Solo cache。所有策略的 `solo_pred`、`solo_correct`、样本顺序和轨迹指纹必须完全一致；任何缺失、重复、乱序或指纹变化都会使运行失败。
 
+正式模型组合冻结为：主模型 `model-3`（Qwen 3.5 9B），协作模型 `model-6`（Qwen 3.5 27B）。运行前应分别确认两个服务端点可用。
+
 `offline_e2_risk_once` 使用显式 E2 pipeline manifest 所指向的 `probe_dataset_resplit.jsonl` 中 `split=test` 的真实 lookahead 特征。它是 **offline E2 risk score trigger**，不是无前瞻成本的在线 probe。数据集、split、分段方式、sample ID、step index、步文本、总步数和 reasoning prefix 必须一致；任一步不一致时该样本不触发，并记录 mismatch，绝不会以零特征代替。
 
 `oracle_once` 默认先取首个 fate-critical 正例，再取首个 boundary 正例；没有正例时不触发。`oracle_middle_fallback_once` 是独立的非纯 Oracle 对照。

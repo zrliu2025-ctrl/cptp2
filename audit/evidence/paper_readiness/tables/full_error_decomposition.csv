@@ -1,0 +1,9 @@
+dataset,category,count,rate
+GSM8K,correct,1219,0.9241849886277483
+GSM8K,wrong_r2w_normal_or_other,56,0.04245640636846096
+GSM8K,wrong_solo_already_wrong,35,0.026535253980288095
+GSM8K,wrong_limit_exit,9,0.006823351023502654
+MATH-500,wrong_r2w_normal_or_other,138,0.276
+MATH-500,correct,227,0.454
+MATH-500,wrong_limit_exit,112,0.224
+MATH-500,wrong_solo_already_wrong,23,0.046

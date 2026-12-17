@@ -16,7 +16,7 @@ from e3.alignment import StepAlignment
 
 StrategyName = Literal[
     "solo", "full_collab", "random_once", "fixed_middle_once",
-    "heuristic_entropy_once", "offline_e2_risk_once", "probe_top1_once",
+    "fixed_first_once", "heuristic_entropy_once", "offline_e2_risk_once", "probe_top1_once",
     "oracle_once", "oracle_boundary_once", "oracle_middle_fallback_once",
 ]
 
@@ -55,6 +55,14 @@ def select_fixed_middle_once(n_steps: int) -> TriggerSelection:
     return TriggerSelection(candidates[len(candidates) // 2], candidates, "fixed_middle_nonfinal")
 
 
+def select_fixed_first_once(n_steps: int) -> TriggerSelection:
+    idxs = _valid_trigger_indices(n_steps)
+    candidates = idxs[:-1] if len(idxs) > 1 else idxs
+    if not candidates:
+        return TriggerSelection(None, [], "no_steps")
+    return TriggerSelection(candidates[0], candidates, "fixed_first_nonfinal")
+
+
 def _char_unigram_entropy(text: str) -> float:
     text = (text or "").strip()
     if not text:
@@ -87,7 +95,8 @@ def _selection_from_alignment(alignment: StepAlignment, score: float, candidates
 
 
 def select_offline_e2_risk_once(
-    alignments: Sequence[StepAlignment], *, pipeline: Any, feature_names: tuple[str, ...]
+    alignments: Sequence[StepAlignment], *, pipeline: Any, feature_names: tuple[str, ...],
+    risk_threshold: float = 0.0,
 ) -> TriggerSelection:
     """Score only strictly aligned, precomputed E2 test rows; never manufacture missing features."""
     if not alignments:
@@ -110,6 +119,12 @@ def select_offline_e2_risk_once(
         pos_col = classes.index(1) if 1 in classes else (1 if proba.shape[1] > 1 else 0)
         scores.append(float(proba[0, pos_col]))
     best = int(np.argmax(scores))
+    if scores[best] < float(risk_threshold):
+        return TriggerSelection(
+            None, [a.step_index for a in alignments], "risk_below_threshold_no_trigger",
+            scores[best], aligned=True, alignment_reason="aligned_below_threshold",
+            strategy_label=f"offline E2 risk score trigger (threshold={risk_threshold:g})",
+        )
     return _selection_from_alignment(alignments[best], scores[best], [a.step_index for a in alignments], "max_offline_e2_test_risk_score")
 
 

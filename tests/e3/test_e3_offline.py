@@ -101,6 +101,17 @@ class E3OfflineTests(unittest.TestCase):
         self.assertIsNone(sel.selected_step)
         self.assertIn("missing_test_feature", sel.alignment_reason)
 
+    def test_offline_risk_threshold_can_decline_low_risk_trigger(self):
+        idx = alignment_index(self.root / "threshold")
+        aligns = idx.align_all(solo_row("a"), dataset_name="gsm8k", segment_mode="newline")
+        sel = select_offline_e2_risk_once(
+            aligns, pipeline=DummyPipeline(),
+            feature_names=("step_entropy", "top1_top2_gap"), risk_threshold=0.9,
+        )
+        self.assertIsNone(sel.selected_step)
+        self.assertEqual(sel.selection_reason, "risk_below_threshold_no_trigger")
+        self.assertGreater(sel.trigger_score, 0.0)
+
     def test_step_alignment_success_and_failure(self):
         good = alignment_index(self.root / "good")
         self.assertTrue(all(x.aligned for x in good.align_all(solo_row("a"), dataset_name="gsm8k", segment_mode="newline")))
@@ -127,7 +138,7 @@ class E3OfflineTests(unittest.TestCase):
         trace = self.full(["work\n#### 1"])
         self.assertEqual(trace.exit_reason, "answer_detected")
         self.assertTrue(trace.parseable_final_answer)
-        self.assertEqual(len(trace.collab_records), 0)
+        self.assertEqual(len(trace.collab_records), 1)
 
     def test_full_collab_safe_terminal_states(self):
         self.assertEqual(self.full(["a", "b", "c"], steps=2).exit_reason, "max_steps")

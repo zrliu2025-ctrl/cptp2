@@ -1,0 +1,25 @@
+{
+  "schema_version": "cptp-paper-experiment-synthesis-v1",
+  "analysis_type": "offline_only_no_model_calls_no_training",
+  "authoritative_source": "outputs/v2/paper_readiness/20260831T090000Z",
+  "supplementary_source": "outputs/v2/supplementary_evaluation/gsm8k_heldout/20260831T093000Z",
+  "files": [
+    "experiment_synthesis.md",
+    "tables/cost_efficiency.csv",
+    "tables/full_error_decomposition.csv",
+    "tables/paired_tests.csv",
+    "tables/parser_sensitivity.csv",
+    "tables/primary_results.csv",
+    "tables/random_summary.csv",
+    "tables/selection_overlap.csv",
+    "tables/supplementary_300_results.csv",
+    "tables/utility_label_prevalence.csv",
+    "tables/utility_trial_sparsity.csv"
+  ],
+  "warnings": [
+    "MATH-500 overall gain is parser/format sensitive",
+    "Risk-Guarded is not equal-call-cost",
+    "Utility labels are sparse",
+    "Supplementary 300-sample result is not significant"
+  ]
+}

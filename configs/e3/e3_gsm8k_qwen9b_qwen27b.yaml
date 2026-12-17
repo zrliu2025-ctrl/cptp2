@@ -1,5 +1,5 @@
 # E3：GSM8K held-out（与 E2 probe group split 的 test 样本对齐）
-# 主模型 model-4（Qwen3.5 9B）、协作 model-5（Qwen3.5 27B）
+# 主模型 model-3（Qwen3.5 9B）、协作 model-6（Qwen3.5 27B）
 #
 # E2 产物必须由一个显式 pipeline manifest 锁定，禁止“取最新目录”。
 
@@ -27,8 +27,8 @@ save_eval_dataset: true
 # 评测集快照目录；null 表示 {output_dir}/eval_test_set/
 eval_dataset_dir: null
 
-main_model_name: model-4
-collaborator_model_name: model-5
+main_model_name: model-3
+collaborator_model_name: model-6
 models_json: src/shared/model/models.json
 
 max_trigger_per_sample: 1
@@ -55,6 +55,10 @@ max_tokens_continue: 1536
 full_collab_max_steps: 32
 full_collab_max_total_tokens: 4096
 full_collab_max_empty_generations: 1
+
+# Offline E2 risk coverage curve. 0.0 is the unthresholded ranking baseline;
+# higher thresholds answer the separate question of whether collaboration is warranted.
+offline_e2_risk_thresholds: "0.0,0.01,0.1,0.5,0.9"
 
 step_segmentation_mode: newline
 max_tokens_per_step: 50

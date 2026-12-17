@@ -1,160 +1,143 @@
-# E1 / E2：单模型 CPTP（E1）与边界 probe / 离线 trigger（E2）
+# 面向模型互联网的步骤级分叉分析与跨节点预算协作评估（CPTP2）
 
-本仓库以**研究实验 E1**（单模型推理中的认知相变点）为主线，并包含 **E2**（边界标注、probe、离线 trigger）。**不含**多模型协作、router/integrator 等更广议题。
+本仓库提供《通信学报》投稿论文 **《面向模型互联网的步骤级分叉分析与跨节点预算协作评估》**（*Step-Level Bifurcation Analysis and Cross-Node Budget-Constrained Collaborative Evaluation in the AI-Model Network*）的完整可审计代码、离线单元测试、冻结逻辑回归探针模型与汇总核验数据。
 
-## 范围（当前）
+---
 
-- **E1**：单模型数据、生成、分段、扰动、分叉标注与统计
-- **E2**：在 segmented 轨迹上的 lookahead 标注、`probe_dataset`、LogReg 基线、离线 trigger 命中率
-- 可编辑配置与脚本入口；约定 `data/`、`outputs/`、`results/`、`logs/` 的用途（详见各目录说明）
+## 一、论文术语与代码标识对照表
 
-### 协议与入口文档
+为方便审阅者直接对照论文表格与源码实现，下表列出论文策略名与代码标识的精确对应关系：
 
-| 文档 | 内容 |
-|------|------|
-| [`docs/e1_e2_label_protocol.md`](docs/e1_e2_label_protocol.md) | E1 `bifurcation_label` / E2 `boundary_label` / `fate_critical_label` 定义边界与可否对比 |
-| [`docs/script_entry_guide.md`](docs/script_entry_guide.md) | 各脚本 main / auxiliary / test / deprecated 分类与推荐入口 |
+| 论文策略 / 概念 | 代码标识 / 路径 | 说明 |
+|---|---|---|
+| `Solo` | `solo` | 边缘主模型 `M`（Qwen3.5-9B）本地贪婪起草基准 |
+| `Bifur-Risk`（单分叉头） | `risk_budget` | 仅按答案分叉头 $p^{\mathrm{B}}$ 排序选步（等调用配额） |
+| `Risk-Util`（本文工作规则） | `utility_aware_budget` | 预设融合规则 $S_{i,t} = p^{\mathrm{B}}_{i,t}(p^{\mathrm{G}}_{i,t} - p^{\mathrm{D}}_{i,t})$（`lambda_damage = 1.0`） |
+| `Char-Entropy` | `entropy_budget` | 步骤文本字符香农熵基线（等调用配额） |
+| `GlimpRouter-Entropy†` | `literature_baselines` | 步首词元概率熵后置改编基线（需白盒概率接口） |
+| `Risk-Guarded†` | `risk_guarded_budget` | 分叉触发后叠加远端复核确认（非等调用） |
+| `Full†` | `full_collab` | 全题多轮参照（32 轮 / 4 096 词元上限） |
+| 15 维零额外前向步骤特征 | `src/v2/features.py` | 仅读取题面、前缀与当前步文本及位置，零 rollout 泄漏 |
+| MATH-500 数学等价判分器 | `src/v2/math500_equivalence.py` | 规范化分数、LaTeX 与符号表达式等价判定 |
 
-**读 `boundary_labels.jsonl` 时**：若见 **`distinct_answer_count = -1`**，表示该步所有 rollout 的 `final_answer_normalized` 在 `strip` 后均为空，**无法形成非空答案簇**；协议上 **`boundary_label = 0`**、**`fate_critical_label = 0`**（哨兵含义，非实现 bug）。详见 [`docs/e1_e2_label_protocol.md`](docs/e1_e2_label_protocol.md) §2.2 下方说明框。
+---
 
-## 目录一览
+## 二、仓库核心目录结构
 
-| 路径 | 说明 |
-|------|------|
-| `src/shared/` | 通用层：`data`、`model`、`segmentation`、`perturbation`、答案抽取/规范化 |
-| `src/e1/` | E1 专属：`generation`、统计与分叉标注（`evaluation/`） |
-| `src/e2/` | E2：边界标注、probe、离线 trigger |
-| `src/data/`、`model/`、`generation/` 等 | **兼容别名**（转发至 `shared.*` / `e1.*`） |
-| `src/cptp_e1/` | **deprecated** 早期骨架（`python -m cptp_e1`） |
-| `configs/e1/`、`configs/e2/` | 实验配置（JSON/YAML） |
-| `scripts/e1/`、`scripts/e2/` | 命令行入口（仅此两处子目录下的脚本） |
-| `data/` | 原始或中间数据（大文件勿提交，可用 `.gitignore`） |
-| `outputs/` | 运行产生的中间产物 |
-| `results/` | 表格、指标汇总等最终结果 |
-| `logs/` | 运行日志 |
-| `docs/` | 实验说明与笔记 |
-
-## 代码与配置结构（树状表）
-
-以下为**仓库内主要源码与配置**（不含 `.venv`、生成物及 `outputs/` 下海量 JSON）。运行时目录 `data/`、`outputs/`、`results/`、`logs/` 仅列用途。
-
-```
-e1_cptp/
-├── configs/e1/                  # e1_default.yaml, e1_pilot.yaml
-├── configs/e2/                  # e2_*.json / yaml
-├── scripts/e1/                  # E1 命令行入口（闭环、统计、分步工具等）
-├── scripts/e2/                  # E2 命令行入口
-├── src/shared/                  # 通用：data, model, segmentation, perturbation, answer_*
-├── src/e1/                      # E1：generation, evaluation（分叉与统计）
-├── src/e2/                      # E2：boundary、probe、trigger
-├── src/data|model|…/            # 兼容别名 → shared / e1
-└── src/cptp_e1/                 # deprecated 占位包
+```text
+.
+├── audit/                           # 免 GPU 离线审计包（供老师/审稿人 1 分钟复核）
+│   ├── verify_paper_results.py      # 一键运行全套单元测试 + 模型权重/截距 + 论文主表核验
+│   ├── models/                      # 论文冻结的 3 份 .joblib 探针模型（B / F / G+D）及 metrics.json
+│   └── evidence/                    # E2 300 步汇总、paper_synthesis、GlimpRouter、留出集与 SHA-256 清单
+├── src/
+│   ├── v2/                          # 论文核心特征提取（15 维）与 MATH-500 判分模块
+│   ├── e3/                          # 预算协作执行引擎、协作调用、提示词与策略实现
+│   └── shared/                      # 数据读取、模型接口（models.example.json）、切步与规范化
+├── scripts/v2/                      # 论文 E1 → E2 → 探针训练 → E3 正式集全流程 CLI 脚本
+├── configs/e3/                      # GSM8K / MATH-500 评测配置文件
+├── tests/
+│   ├── v2/                          # 特征防泄漏、E2 抽样、复核守卫与 MATH-500 等价性单元测试
+│   └── e3/                          # E3 离线流程、配对统计与缓存隔离单元测试
+└── docs/                            # 协议说明、实验设计文档与历史基线校验
 ```
 
-### 路径与职责对照表
+---
 
-| 路径 | 职责摘要 |
-|------|----------|
-| `src/data/schema.py` | `GSM8KSample` 字段与常量 |
-| `src/data/gsm8k_loader.py` | JSON/JSONL 读入、split、pilot、`gold_answer_normalized` |
-| `src/model/model_service.py` | 模型 URL、greedy、step 候选、续写、可选 logprobs |
-| `src/generation/main_trajectory.py` | 主轨迹 prompt、`generate_full_response` 记录字段 |
-| `src/segmentation/step_segmenter.py` | `steps_to_prefix`、`segment_raw_response`（含 `newline_plus_sentence_split`） |
-| `src/perturbation/candidate_step_generator.py` | 给定 `prefix` 与 `step_index` 的候选步 |
-| `src/perturbation/rollout_generator.py` | 候选步 + greedy 续写、答案抽取与判分 |
-| `src/evaluation/bifurcation_labeler.py` | `bifurcation_label`、与主轨迹对齐 |
-| `src/evaluation/e1_statistics.py` | CPTP density、按题分布、与错误率交叉 |
-| `src/evaluation/e1_plotting.py` | `results/e1/figures` 基础图 |
-| `src/evaluation/pilot_sensitivity.py` | CPTP 集合 Jaccard |
-| `scripts/e1/run_main_trajectory.py` | 写 `outputs/main_trajectories/*.jsonl` |
-| `scripts/e1/run_step_segmentation.py` | 写 `outputs/segmented_trajectories/*.jsonl` |
-| `scripts/e1/run_rollout_from_candidates.py` | 写 `outputs/rollouts/<sample_id>/step_*.json` |
-| `scripts/e1/run_bifurcation_labeling.py` | 写 `outputs/bifurcation_labels/*.jsonl` |
-| `scripts/e1/run_e1_statistics.py` | 写 `results/e1/summary.{json,csv}` 与图 |
-| `scripts/e1/run_e1_pilot_sensitivity.py` | 读 `configs/e1/e1_pilot.yaml`，写 `outputs/e1_pilot_sensitivity/` |
-| `scripts/run_e1_e2_pipeline.py` | E1 闭环 +（可选）统计 → E2 标注 → probe → trigger；产物 `outputs/pipeline_runs/<UTC>/` |
-| `src/cptp_e1/*` | 历史占位模块；新管线以 `src/` 下平铺包为主 |
+## 三、环境准备
 
-### 运行产物目录（约定）
-
-| 路径 | 内容 |
-|------|------|
-| `outputs/main_trajectories/` | 主轨迹 JSONL |
-| `outputs/segmented_trajectories/` | 带 `parsed_steps` 的 JSONL |
-| `outputs/rollouts/` | 按 `sample_id` / `step_*.json` 的续写结果 |
-| `outputs/bifurcation_labels/` | 分叉标注 JSONL |
-| `outputs/e1_pilot_sensitivity/` | Pilot 敏感性 segmented / rollouts / bifurcation / `sensitivity_report.json` |
-| `results/e1/` | 统计 `summary.json`、`summary.csv` 与 `figures/*.png` |
-
-## 快速开始
-
-建议使用虚拟环境（避免系统 Python 的 PEP 668 限制）：
+需要 **Python >= 3.10**（离线审计与单元测试仅需 CPU，无需 GPU）：
 
 ```bash
-cd e1_cptp
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 pip install -e .
 ```
 
-安装后推荐**二选一**作为第一条可运行命令：
+依赖包：`pyyaml`、`numpy`、`requests`、`matplotlib`、`scikit-learn`、`joblib`。
 
-- **仅 E1 最小通链**：`PYTHONPATH=src python scripts/e1/run_e1_minimal_closed_loop.py`
-- **E1 + E2 端到端**（probe 默认监督任务 **`fate_critical_label`**，与 `configs/e2/e2_probe.json` 一致）：
+---
 
-```bash
-PYTHONPATH=src python scripts/run_e1_e2_pipeline.py --samples 10 --seed 0
-```
+## 四、免 GPU 离线一键审计（推荐审阅第一步，约 2 秒）
 
-## 官方 E1 入口脚本（用于真实实验）
-
-`scripts/e1/run_e1.py` 与 `python -m cptp_e1` 属于历史占位/脚手架路径，**不要**用于真实 E1 指标产出（运行时会给出 `DeprecationWarning`）。
-真实实验请按下列脚本分步运行（或 `scripts/e1/run_closed_loop_and_report.py` 一键）：
-
-- `scripts/e1/run_main_trajectory.py`：生成主轨迹 `outputs/main_trajectories/*.jsonl`
-- `scripts/e1/run_step_segmentation.py`：切分为 `outputs/segmented_trajectories/*.jsonl`
-- `scripts/e1/run_rollout_from_candidates.py`：候选 + rollout（写 `outputs/rollouts/**/step_*.json` 或聚合 JSONL）
-- `scripts/e1/run_bifurcation_labeling.py`：rollout → `bifurcation.jsonl`
-- `scripts/e1/run_e1_statistics.py`：统计/绘图/报告（写 `results/.../summary*.json` 与 `report/report.*`）
-
-### E1 最小闭环（快速通链）
-
-主轨迹 → 分步 → 候选 → rollout → `bifurcation.jsonl`，默认仅 **2 题 × 每题前 2 个可用步 × top_k=2**，产物在 `outputs/closed_loop_smoke/<时间戳>/`：
+无需任何 GPU 或外部模型服务，直接验证代码防泄漏测试、冻结 `.joblib` 探针权重/截距与论文表 3、表 6、表 7、表 8、表 9、表 10、表 12 的数据一致性：
 
 ```bash
-cd e1_cptp
-PYTHONPATH=src python scripts/e1/run_e1_minimal_closed_loop.py
-# 指定模型：追加 --model-id 1 等（与 test_e1_closed_loop 相同参数均可跟在命令后）
+PYTHONPATH=src python audit/verify_paper_results.py
 ```
 
-与「最小闭环」同链、但带统计与报告：`scripts/e1/run_closed_loop_and_report.py`（题数更大时需传 `--samples` 等）。
+该脚本自动依次执行 4 项硬核验：
+1. **全套离线单元测试**：运行 `tests/v2/`（特征有限性与零 rollout 泄漏、E2 确定性分层抽样、复核守卫逻辑、MATH-500 数学等价判分）与 `tests/e3/test_e3_offline.py`（10 项 E3 离线协议测试）。
+2. **冻结模型与特征核验**：加载 `audit/models/*.joblib`，核对 15 维特征顺序与 `src/v2/features.py` 一致、核对四类逻辑回归头截距（`B = -0.7620`、`F = -0.6311`、`G = -0.4975`、`D = -0.8218`）与验证集零重叠切分（400/100 题）及 AUROC（`0.8421 / 0.7182 / 0.6255 / 0.5207`），并执行 `Risk-Util` 前向评分自检。
+3. **E2 双向翻转算术一致性核验**：核对验证集 300 步（900 试次）真实计数（`修复 28 次 / 损伤 11 次 / 净修正 +17 次 / 均值 +0.0189`，满足 `11 <= 5 × 3`）及全开发集 1 498 步（4 494 试次）总计（`131 修 / 68 损`）。
+4. **E3 正式测试集与留出集主表核验**：核对 GSM8K（1 319 题）、MATH-500（500 题）、GlimpRouter-Entropy 基线与 300 题同域留出集的准确率、修损翻转与增量词元。
 
-**生产级 E1 闭环本体**为 `scripts/e1/test_e1_closed_loop.py`（历史文件名带 `test_`，实为流水线与 `run_e1_e2_pipeline.py` 所调用的主实现；详见 `docs/script_entry_guide.md`）。
-
-不安装包时，仍需将 `src` 加入 `PYTHONPATH` 后运行上述 `scripts/` 入口；**勿**依赖 `run_e1.py` / `python -m cptp_e1` 做真实验。
-
-安装后以包方式导入：`from cptp_e1.pipeline import e1`（不推荐用于正式实验）。
-
-### GSM8K 数据
-
-中文版合并集位于 `src/shared/data/GSM8K_zh.json`。检查加载格式：
+也可单独运行单元测试：
 
 ```bash
-python scripts/e1/inspect_gsm8k.py --split train --pilot-n 3
+PYTHONPATH=src python -m unittest discover -s tests/v2 -v
+PYTHONPATH=src python -m unittest discover -s tests/e3 -v
 ```
 
-配置中的路径键：`configs/e1/e1_default.yaml` → `paths.gsm8k_zh`。
+---
 
-## 模块职责（占位）
+## 五、完整端到端在线复现流程（需 OpenAI 兼容推理服务）
 
-- **data**：数据加载与 schema 约定
-- **model**：单模型后端封装（API / 本地等，E1 仅占位）
-- **generation**：单次或序列生成调用
-- **segmentation**：将生成轨迹切分为可分析片段（CPTP 相关，仅占位）
-- **perturbation**：对输入或隐状态的扰动实验（仅占位）
-- **evaluation**：指标与统计（仅占位）
-- **pipeline**：E1 主流程编排
-- **utils**：日志、路径、随机种子等
+若需从零重跑全部推理实验（E1 → E2 → 探针训练 → E3），请按以下步骤执行：
 
-## 许可
+### 第 0 步：配置边缘主模型与远端协作模型接口
 
-研究用途；按课题组要求补充。
+参考 `src/shared/model/models.example.json` 配置 `src/shared/model/models.json`，分别填入 OpenAI 兼容 `/v1/chat/completions` 接口：
+- 模型编号 `3`：边缘主模型 `M`（论文使用 `Qwen3.5-9B`，`max_tokens=2048`）
+- 模型编号 `6`：远端协作模型 `C`（论文使用 `Qwen3.5-27B`，E2 建议上限 `384`，E3 建议上限 `512`）
+
+### 第 1 步：构造按题切分的冻结数据快照
+
+```bash
+PYTHONPATH=src python scripts/v2/build_data_snapshots.py   --gsm8k src/shared/data/train/gsm8k.jsonl   --math500 src/shared/data/MATH-500.jsonl   --out-dir outputs/v2/data/run_repro   --train-n 400 --validation-n 100 --seed 42
+```
+
+### 第 2 步：开发集离线 E1 步骤替换分叉测量
+
+```bash
+PYTHONPATH=src python scripts/v2/run_scheme_b_pilot.py   --data-root outputs/v2/data/run_repro   --run-dir outputs/v2/dev_repro   --train-n 400 --validation-n 100 --model-id 3
+```
+
+### 第 3 步：开发集离线 E2 留步重复咨询双向效用测量（$R=3$）
+
+```bash
+PYTHONPATH=src python scripts/v2/generate_intervention_utility.py   --dataset outputs/v2/data/run_repro/gsm8k_dev.jsonl   --trajectories outputs/v2/dev_repro/e1/eligible_trajectories.jsonl   --boundary-labels outputs/v2/dev_repro/e2/boundary_labels.jsonl   --out-dir outputs/v2/dev_repro/e2/intervention_utility   --main-model 3 --collaborator-model 6 --repetitions 3
+```
+
+### 第 4 步：训练冻结四类轻量逻辑回归探针（B / F / G / D）
+
+```bash
+# 训练答案分叉头 B（以及可选离线分析用正确性分叉头 F）
+PYTHONPATH=src python scripts/v2/train_independent_probe.py   --labels outputs/v2/dev_repro/e2/boundary_labels.jsonl   --resplit outputs/v2/dev_repro/e2/resplit.json   --out-dir outputs/v2/dev_repro/e2/independent_boundary_probe   --task boundary_label --exclude-final-answer
+
+# 训练修复头 G 与损伤头 D，并打包生成冻结 utility_probe.joblib
+PYTHONPATH=src python scripts/v2/train_utility_probe.py   --utility-labels outputs/v2/dev_repro/e2/intervention_utility/utility_labels.jsonl   --boundary-probe outputs/v2/dev_repro/e2/independent_boundary_probe/probe.joblib   --out-dir outputs/v2/dev_repro/e2/utility_probe   --lambda-damage 1.0
+```
+
+### 第 5 步：准备正式测试集冻结草稿并运行 E3 固定配额评测
+
+```bash
+# 5.1 GSM8K（1 319 题）冻结 Solo 草稿生成与切步
+PYTHONPATH=src python scripts/v2/prepare_final_test_trajectories.py   --dataset src/shared/data/train/gsm8k.jsonl   --run-dir outputs/v2/final_repro/gsm8k   --dataset-split test --model-id 3 --max-tokens 2048
+
+# 5.2 GSM8K 固定 10% 配额 E3 全策略评测
+PYTHONPATH=src python scripts/v2/run_budgeted_e3.py   --dataset src/shared/data/train/gsm8k.jsonl   --trajectories outputs/v2/final_repro/gsm8k/eligible_trajectories.jsonl   --probe audit/models/boundary_probe.joblib   --utility-probe audit/models/utility_probe.joblib   --out-dir outputs/v2/final_repro/gsm8k/e3   --dataset-split test --budget-rate 0.10 --main-model 3 --collaborator-model 6
+
+# 5.3 MATH-500（500 题）冻结参数跨基准迁移评测
+PYTHONPATH=src python scripts/v2/prepare_math500_final_test.py   --dataset src/shared/data/MATH-500.jsonl   --run-dir outputs/v2/final_repro/math500   --dataset-split test --model-id 3 --max-tokens 2048
+
+PYTHONPATH=src python scripts/v2/run_math500_budgeted_e3.py   --dataset src/shared/data/MATH-500.jsonl   --trajectories outputs/v2/final_repro/math500/eligible_trajectories.jsonl   --probe audit/models/boundary_probe.joblib   --utility-probe audit/models/utility_probe.joblib   --out-dir outputs/v2/final_repro/math500/e3   --dataset-split test --budget-rate 0.10 --main-model 3 --collaborator-model 6
+```
+
+---
+
+## 六、数据溯源与完整性说明
+
+- `audit/evidence/source_sha256.json` 记录了实验室服务器上原始冻结模型、E2 逐题效用标注（`utility_labels.jsonl`）及 E3 各策略原始摘要文件的 SHA-256 校验值。
+- 为控制 Git 仓库体积并避免超大 JSONL 占用 LFS 配额，原始 287 MB 逐题文本日志（`outputs/v2/`）留存于实验室服务器，可随时按需提供抽查任意单题（如论文表 13 案例 `00380` 与 `00075`）的完整模型原始输出。

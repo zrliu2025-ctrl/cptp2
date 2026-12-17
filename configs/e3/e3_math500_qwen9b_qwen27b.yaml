@@ -7,8 +7,8 @@ question_key: question
 data_split: test
 max_samples: null
 
-main_model_name: model-4
-collaborator_model_name: model-5
+main_model_name: model-3
+collaborator_model_name: model-6
 models_json: src/shared/model/models.json
 run_base_dir: outputs/e3/runs
 
@@ -21,6 +21,8 @@ max_tokens_continue: 1536
 full_collab_max_steps: 32
 full_collab_max_total_tokens: 4096
 full_collab_max_empty_generations: 1
+
+offline_e2_risk_thresholds: "0.0,0.01,0.1,0.5,0.9"
 
 step_segmentation_mode: newline
 max_tokens_per_step: 50

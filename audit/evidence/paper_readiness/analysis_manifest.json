@@ -1,0 +1,47 @@
+{
+  "schema_version": "cptp-paper-readiness-v2",
+  "analysis_type": "offline_only_no_model_calls_no_training",
+  "inputs": [
+    {
+      "path": "outputs/v2/final_evaluation/gsm8k/20260826T122727Z/e3_20260826T134741Z/run_manifest.json",
+      "sha256": "17b0b83a2435dd90f1f2fb0239393ab3f23699f99e5d1eaeecbff97c89bd2265"
+    },
+    {
+      "path": "outputs/v2/final_evaluation/math500/20260827T050511Z/e3_20260827T064834Z/run_manifest.json",
+      "sha256": "4e5bf66d32cb452b0179497cc8185c9a02901e78cf8268c42f284939960ff727"
+    },
+    {
+      "path": "outputs/v2/scheme_b2_e3_development/20260826T105338Z/run_manifest.json",
+      "sha256": "5977e24dce8ec23428d3507eca80301b73a6b3004e1b1870bbe0da079532eb60"
+    },
+    {
+      "path": "outputs/v2/scheme_b2_development/20260825T050029Z/e2/independent_boundary_probe/metrics.json",
+      "sha256": "64756502242ce59570a9bdc6cc0df57eadfa718a1e01a097772d6605890e35af"
+    },
+    {
+      "path": "outputs/v2/scheme_b2_development/20260825T050029Z/e2/independent_probe/metrics.json",
+      "sha256": "22c3ca3254f50b34451413e866fbb529a9c83b7f9e7a7cefcd66630b2db0e020"
+    },
+    {
+      "path": "outputs/v2/scheme_b2_development/20260825T050029Z/e2/utility_probe/metrics.json",
+      "sha256": "a3bf4aaa50a336ef38ba3d6257df4e875b9beb689c4698e732f933cf9b491d4f"
+    },
+    {
+      "path": "outputs/v2/scheme_b2_development/20260825T050029Z/e2/intervention_utility/utility_trials.jsonl",
+      "sha256": "bb14d649e2282556af061882d7f78498c712e02d52de8daa9646a71d23acf90c"
+    }
+  ],
+  "outputs": [
+    "claims_and_limitations.md",
+    "figures_data/accuracy_net_cost.csv",
+    "paper_ready_summary.md",
+    "tables/cost_efficiency.csv",
+    "tables/full_error_decomposition.csv",
+    "tables/main_results.csv",
+    "tables/paired_tests_holm.csv",
+    "tables/parser_sensitivity.csv",
+    "tables/selection_overlap_and_outcomes.csv",
+    "tables/utility_label_prevalence.csv",
+    "tables/utility_trial_sparsity.csv"
+  ]
+}

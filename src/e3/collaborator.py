@@ -11,7 +11,7 @@ from shared.model.model_service import ModelService
 from shared.segmentation.step_segmenter import ReasoningStep, segment_raw_response, steps_to_prefix
 
 from e3.metrics import LatencyTimer, rough_token_estimate, usage_to_int_pair
-from e3.prompts import collaborator_user_prompt, main_continue_user_prompt
+from e3.prompts import collaborator_user_prompt, conservative_verifier_prompt, main_continue_user_prompt
 from e3.strategies import TriggerSelection
 
 SegmentMode = Literal["newline", "newline_plus_sentence_split"]
@@ -126,16 +126,72 @@ def run_trigger_once_then_continue(
         return RunTrace(solo_raw, solo_raw, steps, trigger, records, 0, 0, timer.ms(), "api_error", _has_final_answer(solo_raw), f"{type(exc).__name__}: {exc}")
 
 
+def run_guarded_trigger_once_then_continue(
+    sample: GSM8KSample, main: ModelService, collab: ModelService, cfg: DecodeConfig, *,
+    segment_mode: SegmentMode, max_tokens_per_step: int, trigger: TriggerSelection,
+    solo_raw_precomputed: str, parsed_steps_precomputed: list[ReasoningStep],
+) -> RunTrace:
+    """Propose a correction, then accept it only after a conservative second review.
+
+    The frozen Solo response is the fail-closed result for malformed verifier output,
+    uncertainty, or any API failure.  This is intentionally more conservative than
+    one-shot continuation for strong Solo baselines.
+    """
+    proposed = run_trigger_once_then_continue(
+        sample, main, collab, cfg,
+        segment_mode=segment_mode,
+        max_tokens_per_step=max_tokens_per_step,
+        trigger=trigger,
+        solo_raw_precomputed=solo_raw_precomputed,
+        parsed_steps_precomputed=parsed_steps_precomputed,
+    )
+    if proposed.api_error or not proposed.collab_records or not proposed.parseable_final_answer:
+        return RunTrace(
+            solo_raw_precomputed, solo_raw_precomputed, parsed_steps_precomputed, trigger,
+            proposed.collab_records, proposed.main_extra_prompt_tokens,
+            proposed.main_extra_completion_tokens, proposed.latency_ms,
+            "guarded_keep_solo_proposal_invalid", _has_final_answer(solo_raw_precomputed),
+            proposed.api_error,
+        )
+    prompt = conservative_verifier_prompt(
+        question=sample["question"], solo_response=solo_raw_precomputed,
+        revised_response=proposed.final_raw_response,
+    )
+    try:
+        verdict, vpt, vct = _collab_generate(collab, prompt, replace(cfg, max_tokens_collab=256))
+        proposed.collab_records.append(CollabCallRecord(vpt, vct, verdict, prompt))
+    except Exception as exc:
+        return RunTrace(
+            solo_raw_precomputed, solo_raw_precomputed, parsed_steps_precomputed, trigger,
+            proposed.collab_records, proposed.main_extra_prompt_tokens,
+            proposed.main_extra_completion_tokens, proposed.latency_ms,
+            "guarded_keep_solo_verifier_error", _has_final_answer(solo_raw_precomputed),
+            f"{type(exc).__name__}: {exc}",
+        )
+    normalized = (verdict or "").strip().upper()
+    accept = normalized == "ACCEPT_REVISED"
+    final = proposed.final_raw_response if accept else solo_raw_precomputed
+    reason = "guarded_accept_revised" if accept else "guarded_keep_solo"
+    return RunTrace(
+        solo_raw_precomputed, final,
+        segment_raw_response(final, max_tokens_per_step=max_tokens_per_step, mode=segment_mode),
+        trigger, proposed.collab_records, proposed.main_extra_prompt_tokens,
+        proposed.main_extra_completion_tokens, proposed.latency_ms, reason,
+        _has_final_answer(final), None,
+    )
+
+
 def _continue_full_step(main: ModelService, *, question: str, main_prefix: str, feedback: str | None, cfg: DecodeConfig) -> tuple[str, int, int]:
     # Feedback is user-side context. It is never appended to the assistant prefix.
     prompt = (
         f"Problem:\n{question}\n\nReasoning produced by you so far:\n{main_prefix or '(none)'}\n\n"
         + (f"External advice for the next step:\n{feedback}\n\n" if feedback else "")
-        + "Produce exactly the next reasoning step. If the solution is complete, end with `#### <answer>`."
+        + "Produce exactly one concise next reasoning step. Do not repeat any earlier step. "
+        "If the solution is complete, the same line MUST end with `#### <answer>`."
     )
     text, meta = main.complete_chat(
         [{"role": "user", "content": prompt}], temperature=0.0 if _greedy_flag(cfg) else float(cfg.temperature),
-        max_tokens=min(512, int(cfg.max_tokens_continue)), top_p=cfg.top_p, stop=None,
+        max_tokens=min(128, int(cfg.max_tokens_continue)), top_p=cfg.top_p, stop=["\n\n"],
     )
     pt, ct = usage_to_int_pair(meta.get("usage"))
     return text, pt or rough_token_estimate(prompt), ct or rough_token_estimate(text)
@@ -149,13 +205,34 @@ def run_full_collaborative(
     """Interleave main/collaborator calls with bounded steps and tokens, using frozen Solo only for comparison."""
     timer = LatencyTimer()
     q = sample["question"]
-    prefix, feedback = "", None
+    # Start from one frozen Solo step so the comparison and the intervention share
+    # the same initial trajectory.  Collaboration happens *before* every fresh
+    # main-model continuation, preventing a one-shot main answer from bypassing
+    # the collaborator on nearly every sample.
+    seed_step = str(parsed_steps_precomputed[0]["step_text"]).strip() if parsed_steps_precomputed else ""
+    prefix = seed_step
     records: list[CollabCallRecord] = []
     main_pt = main_ct = total_tokens = 0
     empty_count = 0
     exit_reason, api_error = "max_steps", None
+    if _has_final_answer(prefix):
+        final = prefix + "\n"
+        return RunTrace(
+            solo_raw_precomputed, final,
+            segment_raw_response(final, max_tokens_per_step=max_tokens_per_step, mode=segment_mode),
+            TriggerSelection(None, [], "full_collaboration_seed_already_complete"), [], 0, 0,
+            timer.ms(), "answer_detected", True, None,
+        )
     for _ in range(max(1, cfg.max_full_steps)):
         try:
+            current = prefix.splitlines()[-1] if prefix else "(start of reasoning)"
+            cp = collaborator_user_prompt(question=q, reasoning_prefix=prefix, current_step=current)
+            feedback, cpt, cct = _collab_generate(collab, cp, cfg)
+            records.append(CollabCallRecord(cpt, cct, feedback, cp))
+            total_tokens += cpt + cct
+            if total_tokens >= cfg.max_full_total_tokens:
+                exit_reason = "max_tokens"
+                break
             chunk, pt, ct = _continue_full_step(main, question=q, main_prefix=prefix, feedback=feedback, cfg=cfg)
         except Exception as exc:
             exit_reason, api_error = "api_error", f"{type(exc).__name__}: {exc}"
@@ -178,17 +255,6 @@ def run_full_collaborative(
         prefix = f"{prefix.rstrip()}\n{cleaned}".strip()
         if _has_final_answer(prefix):
             exit_reason = "answer_detected"
-            break
-        if total_tokens >= cfg.max_full_total_tokens:
-            exit_reason = "max_tokens"
-            break
-        try:
-            cp = collaborator_user_prompt(question=q, reasoning_prefix=prefix, current_step=cleaned)
-            feedback, cpt, cct = _collab_generate(collab, cp, cfg)
-            records.append(CollabCallRecord(cpt, cct, feedback, cp))
-            total_tokens += cpt + cct
-        except Exception as exc:
-            exit_reason, api_error = "api_error", f"{type(exc).__name__}: {exc}"
             break
         if total_tokens >= cfg.max_full_total_tokens:
             exit_reason = "max_tokens"

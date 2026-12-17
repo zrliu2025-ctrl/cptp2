@@ -8,6 +8,12 @@ __pycache__/
 dist/
 build/
 
-# 本地大数据与运行产物（GitHub 单文件上限 100MB；outputs 常含超大 jsonl）
+# 本地大数据与超大运行日志（GitHub 单文件上限 100MB；完整实验日志保留在实验服务器，审计汇总见 audit/）
 data/*
 !data/.gitkeep
+outputs/v2/
+outputs/e3/repeated/
+outputs/e3/runs/20260819*/
+logs/e3/
+figures/
+=3.7

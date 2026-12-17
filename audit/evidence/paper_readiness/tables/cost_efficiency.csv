@@ -1,0 +1,17 @@
+dataset,strategy,incremental_tokens,net_repairs,tokens_per_net_repair
+GSM8K,solo,0,0,
+GSM8K,risk_budget,164166,11,14924.181818181818
+GSM8K,utility_aware_budget,150399,12,12533.25
+GSM8K,risk_guarded_budget,303990,14,21713.571428571428
+GSM8K,entropy_budget,181781,9,20197.88888888889
+GSM8K,fixed_first_budget,108718,-4,
+GSM8K,fixed_middle_budget,126023,-3,
+GSM8K,full_collab,1330266,-5,
+MATH-500,solo,0,0,
+MATH-500,risk_budget,163152,8,20394.0
+MATH-500,utility_aware_budget,167281,6,27880.166666666668
+MATH-500,risk_guarded_budget,222283,11,20207.545454545456
+MATH-500,entropy_budget,148852,0,
+MATH-500,fixed_first_budget,72459,-2,
+MATH-500,fixed_middle_budget,108696,-1,
+MATH-500,full_collab,1139691,-184,

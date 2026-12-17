@@ -1,0 +1,12 @@
+{
+  "n": 1319,
+  "accuracy": 0.9416224412433661,
+  "w2r": 19,
+  "r2w": 1,
+  "calls": 132,
+  "scoring_requests": 8068,
+  "scoring_tokens": 2331858,
+  "main_tokens": 109442,
+  "collaborator_tokens": 75687,
+  "api_errors": 0
+}

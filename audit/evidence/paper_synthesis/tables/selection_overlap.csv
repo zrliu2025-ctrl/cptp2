@@ -1,0 +1,13 @@
+dataset,risk_n,utility_n,intersection,jaccard,risk_only,utility_only,strategy_outcomes,triggered,w2r,r2w,mean_risk_score
+GSM8K,132,132,47,0.21658986175115208,85,85,,,,,
+GSM8K,,,,,,,risk_budget,132,16,5,0.717858552821831
+GSM8K,,,,,,,utility_aware_budget,132,12,0,0.6158484411654722
+GSM8K,,,,,,,entropy_budget,132,13,4,0.606823797455799
+GSM8K,,,,,,,fixed_first_budget,132,0,4,0.47759347166470756
+GSM8K,,,,,,,fixed_middle_budget,132,0,3,0.47759347166470756
+MATH-500,50,50,32,0.47058823529411764,18,18,,,,,
+MATH-500,,,,,,,risk_budget,50,10,2,0.9944337465754868
+MATH-500,,,,,,,utility_aware_budget,50,10,4,0.9915228555581215
+MATH-500,,,,,,,entropy_budget,50,2,2,0.9135233249961966
+MATH-500,,,,,,,fixed_first_budget,50,1,3,0.8821972501289975
+MATH-500,,,,,,,fixed_middle_budget,50,0,1,0.8821972501289975

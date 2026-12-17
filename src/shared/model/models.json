@@ -18,5 +18,9 @@
   "5": {
     "url": "http://219.222.20.79:30788/v1/chat/completions",
     "model": "gpt-oss-20b-mxfp4"
+  },
+  "6": {
+    "url": "http://219.222.20.79:30782/v1/chat/completions",
+    "model": "qwen35-27b-q6kxl-5090"
   }
 }
