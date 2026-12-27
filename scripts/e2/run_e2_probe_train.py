@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""
-E2 Probe 训练：sklearn LogisticRegression baseline（Step 5）。
-
-示例：
-  PYTHONPATH=src python scripts/e2/run_e2_probe_train.py --config configs/e2/e2_probe.json
-  # 显式训练 boundary 任务：
-  PYTHONPATH=src python scripts/e2/run_e2_probe_train.py --config configs/e2/e2_probe.json --task boundary_label
-"""
 
 from __future__ import annotations
 

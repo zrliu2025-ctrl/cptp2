@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""
-按 ``probe_dataset_resplit.jsonl`` 中 ``split=test`` 的 ``sample_id`` 顺序，
-从完整 ``GSM8K_zh.json`` 的 test 池取出对应题目，写出 ``test/gsm8k.jsonl``。
-
-每行带 ``sample_id``（如 ``test_00173``），供 ``load_gsm8k`` 与 E3/E2 对齐。
-未匹配或下标越界会报错并退出。
-
-示例：
-  PYTHONPATH=src python scripts/e3/build_test_gsm8k_jsonl_align_probe.py \\
-    --resplit outputs/pipeline_runs/20260408T112612Z/e2/probe_train/probe_dataset_resplit.jsonl \\
-    --gsm8k src/shared/data/GSM8K_zh.json \\
-    --out src/shared/data/test/gsm8k.jsonl
-"""
 
 from __future__ import annotations
 

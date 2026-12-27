@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train independent W2R/R2W models and evaluate the fixed B2 net score."""
+"""Train gain and damage probes and package the Risk-Util scorer."""
 
 from __future__ import annotations
 

@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""
-E2 Probe 数据集：由 ``boundary_labels.jsonl`` 写出 ``probe_dataset.jsonl`` 或 CSV。
-
-示例：
-  PYTHONPATH=src python scripts/e2/run_e2_probe_dataset.py \
-    --config configs/e2/e2_probe.json \
-    --overwrite
-  参数解释：
-    --config: 配置文件路径
-    --overwrite: 是否覆盖已存在的输出文件
-    --boundary-jsonl: 边界标注结果文件路径
-    --out: 输出文件路径
-    --format: 输出格式
-    --split: 数据集分割
-"""
 
 from __future__ import annotations
 

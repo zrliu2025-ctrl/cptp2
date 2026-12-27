@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""
-合并多条 ``segmented_trajectories.jsonl``：为每条轨迹的 ``sample_id`` 加前缀，避免不同 run 中 id 冲突。
-
-典型用法（扩容标注前准备单一输入文件）：
-
-  cd e1_cptp && .venv/bin/python scripts/e2/merge_segmented_trajectories_jsonl.py \\
-    --out outputs/e2/merged_segmented_for_scale.jsonl \\
-    outputs/closed_loop_smoke/20260401T074649Z/segmented_trajectories.jsonl:run_a \\
-    outputs/closed_loop_smoke/20260331T105553Z/segmented_trajectories.jsonl:run_b
-
-每项参数为 ``路径:标签``；若省略 ``:标签``，则用该文件父目录名作为标签。
-"""
 
 from __future__ import annotations
 

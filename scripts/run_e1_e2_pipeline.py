@@ -1,45 +1,5 @@
 #!/usr/bin/env python3
-"""
-一键跑通 E1（闭环 + 统计）与 E2（边界标注 → probe 数据集 → 训练 → 离线 trigger）。
-
-产物默认写入 ``outputs/pipeline_runs/<UTC时间戳>/``，便于多轮实验隔离；也可用 ``--out-dir`` 固定目录。
-
-示例：
-  cd e1_cptp
-  PYTHONPATH=src python scripts/run_e1_e2_pipeline.py --samples 20 --model-id 3 --seed 0
-
-  # MATH-500：模型 3、test split 前 10 题（数据默认 src/shared/data/MATH-500.jsonl）
-  PYTHONPATH=src python scripts/run_e1_e2_pipeline.py \
-    --dataset-name math500 --samples 10 --model-id 3 --question-key question --split test --seed 0
-
-  # MATH-500：显式数据路径 + 固定输出目录
-  PYTHONPATH=src python scripts/run_e1_e2_pipeline.py \
-    --dataset-name math500 --data src/shared/data/MATH-500.jsonl \
-    --samples 10 --model-id 3 --question-key question \
-    --out-dir outputs/pipeline_runs/math500_m3_n10
-
-  # GSM8K 中文集（默认随附 GSM8K_zh.json）
-  PYTHONPATH=src python scripts/run_e1_e2_pipeline.py \
-    --dataset-name gsm8k --samples 20 --model-id 3 --question-key question_zh --seed 0
-
-  # 已有 segmented，跳过 E1
-  PYTHONPATH=src python scripts/run_e1_e2_pipeline.py --skip-e1 \
-    --e1-segmented-jsonl outputs/closed_loop_smoke/xxx/segmented_trajectories.jsonl \
-    --out-dir outputs/pipeline_runs/from_seg_only
-
-  # 只打印将执行的命令（dry-run）
-  PYTHONPATH=src python scripts/run_e1_e2_pipeline.py --samples 2 --dry-run
-
-  # E2 边界标注默认带 --resume --skip-errors（可断点续跑、单步失败不拖死全批）；
-  # 若需清空该次 run 的 boundary_labels 重来，请加 --e2-overwrite
-  PYTHONPATH=src python scripts/run_e1_e2_pipeline.py \
-    --dataset-name ceval_dev --samples 1000 --model-id 4 --split test \
-    --out-dir outputs/pipeline_runs/ceval_n1000
-
-  PYTHONPATH=src python scripts/run_e1_e2_pipeline.py \
-    --dataset-name math500 --samples 50 --e2-overwrite \
-    --out-dir outputs/pipeline_runs/math50_fresh_e2
-"""
+"""End-to-end E1 and E2 pipeline runner."""
 
 from __future__ import annotations
 
@@ -114,7 +74,6 @@ def main() -> int:
         help="用于子进程的 Python 解释器",
     )
 
-    # ----- E1 闭环（test_e1_closed_loop.py）-----
     g1 = ap.add_argument_group("E1 闭环")
     g1.add_argument("--skip-e1", action="store_true", help="跳过 E1；须配合 --e1-segmented-jsonl")
     g1.add_argument(
@@ -179,7 +138,6 @@ def main() -> int:
     g1b = ap.add_argument_group("E1 统计")
     g1b.add_argument("--skip-e1-stats", action="store_true", help="不跑 run_e1_statistics.py")
 
-    # ----- E2 -----
     g2 = ap.add_argument_group("E2 边界标注")
     g2.add_argument(
         "--e2-model-id",
@@ -278,7 +236,6 @@ def main() -> int:
     exp_seed = args.experiment_seed if args.experiment_seed is not None else args.seed
     probe_seed = args.probe_seed if args.probe_seed is not None else args.seed
 
-    # 相对仓库根的路径字符串（供 JSON 配置使用）
     def _rel(p: Path) -> str:
         try:
             return str(p.resolve().relative_to(_ROOT.resolve()))
@@ -371,7 +328,6 @@ def main() -> int:
     script_pt = _ROOT / "scripts" / "e2" / "run_e2_probe_train.py"
     script_te = _ROOT / "scripts" / "e2" / "run_e2_trigger_eval.py"
 
-    # ---------- E1 closed loop ----------
     if not args.skip_e1:
         _e1_data = resolve_e1_data_path(
             dataset_name=args.dataset_name,
@@ -437,7 +393,6 @@ def main() -> int:
     else:
         print(f"\n[跳过 E1] 使用 segmented: {seg_path}", flush=True)
 
-    # ---------- E1 statistics ----------
     if not args.skip_e1_stats:
         bif = e1_dir / "bifurcation.jsonl"
         main_traj = e1_dir / "main_trajectories.jsonl"
@@ -462,8 +417,6 @@ def main() -> int:
         elif not args.dry_run:
             print(f"[WARN] 跳过 E1 统计：缺少 {bif} 或 segmented", file=sys.stderr)
 
-    # ---------- E2 ----------
-    # 默认 --resume --skip-errors：与 run_e2_boundary_labeling 的落盘/容错一致；全量重写用 --e2-overwrite
     bl_cmd = [py, str(script_bl), "--config", str(f_label), "--skip-errors"]
     mj = _abs(_ROOT, args.models_json)
     if mj:

@@ -1,7 +1,3 @@
-"""
-E1：基于 bifurcation 标注的核心汇总统计（CPTP density、每题分叉数、与主轨迹正确率关系、位置分布等）。
-"""
-
 from __future__ import annotations
 
 import csv
@@ -25,7 +21,6 @@ def load_bifurcation_jsonl(path: str | Path) -> list[dict[str, Any]]:
 
 
 def load_total_steps_from_segmented(path: str | Path) -> dict[str, int]:
-    """每个 ``sample_id`` 对应 ``len(parsed_steps)``（主轨迹步数）。"""
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"segmented JSONL 不存在: {p.resolve()}")
@@ -43,11 +38,6 @@ def load_total_steps_from_segmented(path: str | Path) -> dict[str, int]:
 
 
 def load_main_trajectory_correctness(path: str | Path) -> dict[str, bool]:
-    """
-    从主轨迹 JSONL 加载 ``sample_id -> is_correct``。
-
-    若同一 ``sample_id`` 重复出现，以最后一条为准（但正常情况下应唯一）。
-    """
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"main_trajectory JSONL 不存在: {p.resolve()}")
@@ -68,15 +58,6 @@ def compute_e1_summary(
     bifurcation_rows: list[dict[str, Any]],
     total_steps_by_sample: dict[str, int],
 ) -> dict[str, Any]:
-    """
-    计算 E1 汇总指标。
-
-    Parameters
-    ----------
-    total_steps_by_sample:
-        用于 ``step_id / total_steps`` 归一化；缺失的 ``sample_id`` 将用该样本已出现行的
-        ``max(step_id)+1`` 作为 ``total_steps`` 的启发式回退。
-    """
     if not bifurcation_rows:
         return {
             "n_step_records": 0,
@@ -104,7 +85,6 @@ def compute_e1_summary(
         if sid:
             by_sample[sid].append(r)
 
-    # 回退：未在 segmented 中出现的样本
     fallback_ts: dict[str, int] = {}
     for sid, rs in by_sample.items():
         if sid not in total_steps_by_sample:
@@ -115,7 +95,6 @@ def compute_e1_summary(
     for sid, rs in by_sample.items():
         per_sample_cptp[sid] = sum(1 for x in rs if int(x.get("bifurcation_label", 0)) == 1)
 
-    # 每题 CPTP 个数分布（样本级直方图）
     cptp_count_hist: dict[int, int] = defaultdict(int)
     for c in per_sample_cptp.values():
         cptp_count_hist[int(c)] += 1
@@ -135,7 +114,6 @@ def compute_e1_summary(
     rate_any = _rate(samples_with_cptp)
     rate_none = _rate(samples_no_cptp)
 
-    # 归一化位置（标准定义）：step_index / max(total_steps - 1, 1)
     norm_positions: list[float] = []
     for r in bifurcation_rows:
         if int(r.get("bifurcation_label", 0)) != 1:
@@ -171,18 +149,6 @@ def compute_e1_summary(
 
 
 def normalized_step_position(step_index: int, total_steps: int) -> float:
-    """
-    归一化位置定义（冻结公式，避免除零）：
-
-        normalized_step_position = step_index / max(total_steps - 1, 1)
-
-    其中 ``step_index`` 与 ``total_steps`` 均为 0-based 语义下的计数：
-    - ``step_index``：该样本的第几个 step（从 0 开始）
-    - ``total_steps``：该样本总 step 数（等于 ``len(parsed_steps)``）
-
-    当 ``total_steps <= 1`` 时，分母取 1，使得位置落在 [0, +inf) 的可计算值，
-    且不会因除零导致崩溃。
-    """
     denom = max(int(total_steps) - 1, 1)
     return float(int(step_index)) / float(denom)
 
@@ -191,13 +157,6 @@ def compute_cptp_position_summary(
     bifurcation_rows: list[dict[str, Any]],
     total_steps_by_sample: dict[str, int],
 ) -> dict[str, Any]:
-    """
-    CPTP 位置分布相关聚合（只在统计层新增，不改主流程）。
-
-    输入约定：
-    - ``bifurcation_rows``：至少含 ``sample_id``、``bifurcation_label``，以及 ``step_index`` 或 ``step_id``。
-    - ``total_steps_by_sample``：``sample_id -> total_steps``（通常由 segmented JSONL 的 ``len(parsed_steps)`` 得到）。
-    """
     by_sample: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in bifurcation_rows:
         sid = str(r.get("sample_id", ""))
@@ -214,7 +173,6 @@ def compute_cptp_position_summary(
     is_correct_by_sample: dict[str, bool | None] = {}
 
     for sid, rs in by_sample.items():
-        # correctness：沿用 bifurcation 行内的 original_path_correct（同一 sample 下应一致）
         if rs:
             is_correct_by_sample[sid] = bool(rs[0].get("original_path_correct", False))
         else:
@@ -251,7 +209,6 @@ def compute_cptp_position_summary(
         last_step_index[sid] = last_si
 
         if total_steps is None or int(total_steps) <= 0:
-            # total_steps 缺失：位置置 null，但仍保留 step_index
             first_norm_pos[sid] = None
             last_norm_pos[sid] = None
             continue
@@ -301,9 +258,6 @@ def write_first_cptp_per_sample_csv(
     total_steps_by_sample: dict[str, int],
     path: str | Path,
 ) -> None:
-    """
-    输出每个 sample 的 first/last CPTP 位置（无 CPTP 则为 null），用于人工核查与下游分析。
-    """
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
 
@@ -312,11 +266,8 @@ def write_first_cptp_per_sample_csv(
     first_pos = position_summary.get("first_cptp_normalized_position_per_sample") or {}
     last_pos = position_summary.get("last_cptp_normalized_position_per_sample") or {}
 
-    # is_correct 从 position_summary 无法直接保证齐全；使用 first_pos 的键集合做输出并尽量覆盖 total_steps_by_sample
     sids = sorted({*first_si.keys(), *total_steps_by_sample.keys()})
 
-    # 尝试从 per-sample normalized pos 推断 correctness（它在 summary 中不一定包含）
-    # 这里不强依赖 correctness：若无则空
     lines: list[str] = [
         "sample_id,total_steps,first_cptp_step_index,first_cptp_normalized_position,last_cptp_step_index,last_cptp_normalized_position"
     ]
@@ -352,17 +303,6 @@ def compute_sample_level_risk_summary(
     bifurcation_rows: list[dict[str, Any]],
     main_correct_by_sample: dict[str, bool],
 ) -> dict[str, Any]:
-    """
-    sample-level 风险指标（新增聚合，不改主流程）。
-
-    输入：
-    - ``bifurcation_rows``：含 ``sample_id`` 与 ``bifurcation_label`` 的 step 级记录
-    - ``main_correct_by_sample``：``sample_id -> is_correct``（来自主轨迹 JSONL）
-
-    缺失处理：
-    - 若某 sample 只在 bifurcation 中出现但不在 main 里，则计入 ``skipped_missing_main_count``，
-      且与正确率相关的条件概率/均值统计中跳过该 sample。
-    """
     by_sample: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in bifurcation_rows:
         sid = str(r.get("sample_id", ""))
@@ -382,12 +322,10 @@ def compute_sample_level_risk_summary(
 
     sample_cptp_rate = (len(samples_with_any_cptp) / total_samples) if total_samples else None
 
-    # 分布统计（0/1/2+）
     num_samples_with_0_cptp = sum(1 for c in cptp_count_per_sample.values() if c == 0)
     num_samples_with_1_cptp = sum(1 for c in cptp_count_per_sample.values() if c == 1)
     num_samples_with_2plus_cptp = sum(1 for c in cptp_count_per_sample.values() if c >= 2)
 
-    # 完整直方图（样本级）
     hist: dict[int, int] = defaultdict(int)
     for c in cptp_count_per_sample.values():
         hist[int(c)] += 1
@@ -413,7 +351,6 @@ def compute_sample_level_risk_summary(
     acc_has = (1.0 - wr_has) if wr_has is not None else None
     acc_no = (1.0 - wr_no) if wr_no is not None else None
 
-    # 平均 CPTP 个数（按主轨迹正确性分组，仅使用 main 中存在的样本）
     correct_counts: list[int] = []
     wrong_counts: list[int] = []
     for sid, c in cptp_count_per_sample.items():
@@ -449,7 +386,6 @@ def compute_sample_level_risk_summary(
 
 
 def write_sample_level_summary_csv(summary: dict[str, Any], path: str | Path) -> None:
-    """标量写入 ``metric,value``；分布类写入多行带前缀。"""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     lines: list[str] = ["metric,value"]
@@ -484,16 +420,6 @@ def write_sample_level_summary_csv(summary: dict[str, Any], path: str | Path) ->
 
 
 def compute_flip_metrics_summary(bifurcation_rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """
-    命运翻转指标与 strong CPTP（v1）聚合。
-
-    依赖 step-level 行中字段（由 bifurcation_labeler 生成）：
-    - deviation_from_original_path
-    - correct_to_wrong_exists
-    - wrong_to_correct_exists
-    - answer_flip_severity
-    - cptp_flip_strong_v1（兼容旧字段：cptp_strong_v1）
-    """
     n = len(bifurcation_rows)
     if n == 0:
         return {
@@ -527,11 +453,9 @@ def compute_flip_metrics_summary(bifurcation_rows: list[dict[str, Any]]) -> dict
         "correct_to_wrong_rate": wrong_inducing / n,
         "wrong_to_correct_rate": correcting / n,
         "num_steps_with_both_direction_flips": both_dir,
-        # 新字段（推荐）
         "cptp_flip_strong_steps_v1": strong_steps,
         "cptp_flip_strong_density_v1": strong_steps / n,
         "flip_strong_definition_v1": "bifurcation_label==1 AND deviation_from_original_path==True AND (correct_to_wrong_exists OR wrong_to_correct_exists)",
-        # 兼容旧字段：保留一轮（deprecated）
         "cptp_strong_steps": strong_steps,
         "cptp_strong_density": strong_steps / n,
         "strong_definition": "DEPRECATED: use flip_strong_definition_v1; this is flip-based strong (not protocol strong).",
@@ -540,11 +464,6 @@ def compute_flip_metrics_summary(bifurcation_rows: list[dict[str, Any]]) -> dict
 
 
 def write_step_level_flip_metrics_csv(rows: list[dict[str, Any]], path: str | Path) -> None:
-    """
-    step-level 明细落盘（CSV），用于人工审查与复现。
-
-    无法保证字段全存在时，用空单元格输出。
-    """
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
 
@@ -561,9 +480,7 @@ def write_step_level_flip_metrics_csv(rows: list[dict[str, Any]], path: str | Pa
         "correct_to_wrong_exists",
         "wrong_to_correct_exists",
         "answer_flip_severity",
-        # 新字段（推荐）
         "cptp_flip_strong_v1",
-        # 兼容旧字段：保留一轮（deprecated）
         "cptp_strong_v1",
     ]
 
@@ -579,7 +496,6 @@ def write_step_level_flip_metrics_csv(rows: list[dict[str, Any]], path: str | Pa
         row_out: list[str] = []
         for c in cols:
             v = r.get(c)
-            # 列表字段用 JSON 字符串
             if c in ("candidate_answers", "candidate_correctness_list"):
                 v = json.dumps(v if v is not None else [], ensure_ascii=False)
             row_out.append(esc(v))
@@ -595,7 +511,6 @@ def write_summary_json(summary: dict[str, Any], path: str | Path) -> None:
 
 
 def write_summary_csv(summary: dict[str, Any], path: str | Path) -> None:
-    """标量写入 ``metric,value``；分布类写入多行带前缀。"""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     lines: list[str] = ["metric,value"]
@@ -622,14 +537,7 @@ def write_summary_csv(summary: dict[str, Any], path: str | Path) -> None:
     p.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-# ---------------------------------------------------------------------------
-# Extended analytics (coverage / position bins / step exposure / case lists)
-# 与主实验解耦：仅基于 segmented + bifurcation 行做后验统计。
-# ---------------------------------------------------------------------------
-
-
 def is_usable_step_dict(step: dict[str, Any]) -> bool:
-    """与 ``scripts/e1/test_e1_closed_loop._is_usable_step`` 对齐：非空且非答案行。"""
     t = str(step.get("step_text", "")).strip()
     if not t:
         return False
@@ -639,7 +547,6 @@ def is_usable_step_dict(step: dict[str, Any]) -> bool:
 
 
 def load_usable_step_counts_from_segmented(path: str | Path) -> dict[str, int]:
-    """``sample_id -> usable_step_count``（按 parsed_steps 顺序过滤）。"""
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"segmented JSONL 不存在: {p.resolve()}")
@@ -659,7 +566,6 @@ def load_usable_step_counts_from_segmented(path: str | Path) -> dict[str, int]:
 
 
 def load_segmented_sample_order(path: str | Path) -> list[str]:
-    """保持 JSONL 行顺序的 sample_id 列表（去重保留首次出现）。"""
     p = Path(path)
     seen: set[str] = set()
     order: list[str] = []
@@ -701,7 +607,6 @@ def _norm_pos_for_row(r: dict[str, Any], total_steps_by_sample: dict[str, int]) 
 
 
 def _position_bin_name(norm: float) -> str:
-    """early: [0,0.33), middle: [0.33,0.66), late: [0.66,1.0]。"""
     if norm < 0.33:
         return "early"
     if norm < 0.66:
@@ -714,10 +619,6 @@ def compute_coverage_summary(
     usable_counts: dict[str, int],
     step_selection: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """
-    全轨迹覆盖度：usable 总数、tested 占比、逐样本对比。
-    当 ``strategy == all`` 时给出是否逐样本 tested==usable。
-    """
     by_sample: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in bifurcation_rows:
         sid = str(r.get("sample_id", ""))
@@ -797,7 +698,6 @@ def compute_position_bins_summary(
     bifurcation_rows: list[dict[str, Any]],
     total_steps_by_sample: dict[str, int],
 ) -> dict[str, Any]:
-    """按归一化位置三分桶：early / middle / late。"""
     bins_order = ("early", "middle", "late")
     tested_in_bin: dict[str, int] = {b: 0 for b in bins_order}
     weak_in_bin: dict[str, int] = {b: 0 for b in bins_order}
@@ -842,7 +742,6 @@ def compute_position_bins_summary(
 
 
 def compute_step_index_exposure_summary(bifurcation_rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """按绝对 step_index 聚合：每 index 被测次数与 CPTP 计数。"""
     tested: dict[int, int] = defaultdict(int)
     weak_c: dict[int, int] = defaultdict(int)
     flip_c: dict[int, int] = defaultdict(int)
@@ -895,7 +794,6 @@ def compute_per_sample_full_summary_rows(
     main_correct_by_sample: dict[str, bool] | None,
     sample_order: list[str],
 ) -> list[dict[str, Any]]:
-    """每样本一行：主轨迹对错、步数、usable、tested、CPTP/flip 计数、first/last CPTP。"""
     by_sample: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in bifurcation_rows:
         sid = str(r.get("sample_id", ""))
@@ -999,7 +897,6 @@ def write_case_shortlists(
     per_sample_rows: list[dict[str, Any]],
     out_dir: str | Path,
 ) -> dict[str, Path]:
-    """导出人工审查 shortlist CSV。"""
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     written: dict[str, Path] = {}

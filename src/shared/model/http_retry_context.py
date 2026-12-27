@@ -1,5 +1,3 @@
-"""Chat HTTP 重试日志用的可选上下文（如 E2 的 sample_id / step_index），避免循环导入。"""
-
 from __future__ import annotations
 
 import contextvars

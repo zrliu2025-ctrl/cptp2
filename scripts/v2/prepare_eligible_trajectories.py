@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Freeze eligible non-answer steps and trajectory fingerprints for V2."""
+"""Filter non-answer steps and record trajectory fingerprints."""
 
 from __future__ import annotations
 

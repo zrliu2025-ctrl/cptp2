@@ -1,6 +1,4 @@
-"""
-E3 答案抽取、判分、flip 分类与 token 用量汇总（复用 shared 逻辑）。
-"""
+"""Answer parsing, flip classification, and token accounting."""
 
 from __future__ import annotations
 
@@ -23,7 +21,6 @@ def normalize_pred(raw: str, sample: GSM8KSample) -> str:
 
 
 def is_correct(raw_response: str, sample: GSM8KSample) -> tuple[str, bool]:
-    """(规范化预测, 是否与 gold 一致)。"""
     pred_norm = normalize_pred(raw_response, sample)
     gold_norm = normalize_answer_for_dataset(
         sample[FIELD_GOLD_ANSWER_NORMALIZED],
@@ -43,7 +40,6 @@ def flip_type_for(solo_correct: bool, final_correct: bool) -> FlipType:
 
 
 def usage_to_int_pair(usage: dict[str, Any] | None) -> tuple[int, int]:
-    """OpenAI 风格 ``usage`` → (prompt_tokens, completion_tokens)；缺失时 0。"""
     if not isinstance(usage, dict):
         return 0, 0
     try:
@@ -58,7 +54,6 @@ def usage_to_int_pair(usage: dict[str, Any] | None) -> tuple[int, int]:
 
 
 def rough_token_estimate(text: str) -> int:
-    """服务端未返回 usage 时的粗估（非关键路径）。"""
     s = text or ""
     if not s.strip():
         return 0
@@ -66,8 +61,6 @@ def rough_token_estimate(text: str) -> int:
 
 
 class LatencyTimer:
-    """简单 wall-clock 计时（毫秒）。"""
-
     def __init__(self) -> None:
         self._t0 = time.perf_counter()
 

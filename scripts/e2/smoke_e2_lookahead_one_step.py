@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""
-单条 segmented 样本、单步 E2 lookahead 冒烟：人工可读打印 + 过程合理性检查。
-
-打印字段（每分支）：sample_id, step_index, prefix_text, original_step_text,
-candidate_text, final_answer_normalized, is_correct（另附 rollout_text 长度/预览）。
-
-示例：
-  PYTHONPATH=src python scripts/e2/smoke_e2_lookahead_one_step.py \\
-    --segmented-jsonl outputs/closed_loop_smoke/20260401T074649Z/segmented_trajectories.jsonl \\
-    --line 0 --step-index 2 --top-k 3 --model-id 1
-"""
 
 from __future__ import annotations
 
@@ -109,7 +98,6 @@ def main() -> int:
         print(f"  is_correct:                {r.is_correct}")
         print()
 
-    # --- 硬校验（prefix / 答案）---
     for i, r in enumerate(out):
         if r.prefix_text != expected_prefix:
             print(f"错误: 分支 {i} prefix 与 E1 build_assistant_prefix_before_step 不一致", file=sys.stderr)
@@ -118,7 +106,6 @@ def main() -> int:
             print(f"错误: 分支 {i} final_answer_normalized 为空", file=sys.stderr)
             return 1
 
-    # --- 过程合理性（非统计指标）---
     print("========== 过程合理性（现象）==========\n")
     cands = [((r.candidate_text or "").strip()) for r in out]
     unique_c = len(set(cands))
@@ -136,7 +123,6 @@ def main() -> int:
     if none_ans > 0:
         print("  ⚠ 警告: 存在空答案，检查 answer_extractor 与当前模型 #### / 数值格式", file=sys.stderr)
 
-    # --- 通过标准 ---
     print("\n========== 通过标准 ==========\n")
     ok_count = 2 <= len(out) <= args.top_k
     print(f"  单步有效分支数 ∈ [2, top_k]: {len(out)} → {'OK' if ok_count else 'FAIL'}（期望 2~3 条时设 top_k=3）")

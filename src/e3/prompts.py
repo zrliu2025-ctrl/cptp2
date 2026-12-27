@@ -1,6 +1,4 @@
-"""
-E3 协作与续写 prompt 模板（与实验说明一致，集中维护）。
-"""
+"""Prompt templates for remote collaboration, continuation, and verification."""
 
 from __future__ import annotations
 
@@ -11,7 +9,6 @@ def collaborator_user_prompt(
     reasoning_prefix: str,
     current_step: str,
 ) -> str:
-    """发给协作模型（更强）的 user 内容。"""
     return (
         "You are a stronger reasoning assistant helping another model continue solving a math word problem.\n\n"
         f"Problem:\n{question}\n\n"
@@ -31,7 +28,6 @@ def main_continue_user_prompt(
     reasoning_prefix: str,
     assistant_feedback: str,
 ) -> str:
-    """主模型在收到协作建议后的续写 user 内容。"""
     return (
         "You are solving the following problem step by step.\n\n"
         f"Problem:\n{question}\n\n"
@@ -50,7 +46,6 @@ def conservative_verifier_prompt(
     solo_response: str,
     revised_response: str,
 ) -> str:
-    """Ask the stronger model to gate a proposed correction conservatively."""
     return (
         "You are a conservative verifier for a math reasoning system.\n\n"
         f"Problem:\n{question}\n\n"

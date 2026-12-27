@@ -1,9 +1,3 @@
-"""
-E2 lookahead 采样：在切分轨迹的指定步上生成候选步并（可选）greedy 续写到最终答案。
-
-复用 E1：``candidate_step_generator``、``rollout_generator``、答案抽取与规范化。
-"""
-
 from __future__ import annotations
 
 import re
@@ -30,8 +24,6 @@ if TYPE_CHECKING:
 
 @dataclass
 class E2LookaheadSamplerConfig:
-    """单步 lookahead / rollout 行为配置（轻量，不绑 YAML）。"""
-
     top_k: int = 3
     """传给 ``generate_candidate_steps_at_index`` 的 beam/采样宽度。"""
     max_candidates_per_step: int | None = None
@@ -56,13 +48,8 @@ class E2LookaheadSamplerConfig:
     rollout_temperature: float | None = None
     """``rollout_greedy=False`` 时传给 ``continue_from_prefix`` 的温度；``None`` 表示用模型默认（0.7）。"""
 
-    # TODO: lookahead_horizon — 限制续写深度而非一定要到最终答案
-    # TODO: multi_sample_rollout — 每候选多次采样以估计方差
-    # TODO: entropy / logprob 特征 — 从 ``generation_score`` 等写入 CandidateRollout 扩展字段
-
 
 def _original_prompt_from_sample(record: dict[str, Any]) -> str:
-    """与 E1 主轨迹 / 切分行对齐：优先 ``prompt``，其次 ``original_prompt``。"""
     p = record.get("prompt")
     if isinstance(p, str) and p.strip():
         return p
@@ -73,7 +60,6 @@ def _original_prompt_from_sample(record: dict[str, Any]) -> str:
 
 
 def _gold_answer_normalized_from_sample(record: dict[str, Any]) -> str:
-    """优先使用已规范化 gold，否则从 ``gold_answer`` 等字段规范化。"""
     dn = record.get("dataset_name") if isinstance(record.get("dataset_name"), str) else None
     gn = record.get("gold_answer_normalized")
     if isinstance(gn, str) and gn.strip():
@@ -105,7 +91,6 @@ def _truncate_candidates(
 def _dedupe_candidates_by_text_preserve_order(
     candidates: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """完全相同的 ``candidate_text``（strip 后）只保留首次出现。"""
     seen: set[str] = set()
     out: list[dict[str, Any]] = []
     for c in candidates:
@@ -117,7 +102,6 @@ def _dedupe_candidates_by_text_preserve_order(
     return out
 
 
-# 英文元话语：优先看开头，避免误伤正文中的偶然子串
 _EN_LEAD_STARTSWITH: tuple[str, ...] = (
     "we need",
     "we have",
@@ -139,7 +123,6 @@ _EN_LEAD_SUBSTRINGS: tuple[str, ...] = (
     "output format",
 )
 
-# 中文系统/任务说明片段
 _ZH_META_FRAGMENTS: tuple[str, ...] = (
     "请用逐步",
     "必须遵守",
@@ -152,7 +135,6 @@ _ZH_META_FRAGMENTS: tuple[str, ...] = (
 
 
 def _looks_like_step_candidate(text: str) -> bool:
-    """是否像「一步」正文（含中文步骤头或 Step N）。"""
     head = text[:100].strip()
     if "步骤" in head[:60]:
         return True
@@ -170,11 +152,6 @@ def filter_candidates_before_rollout(
     original_prompt: str,
     max_candidate_chars: int = 512,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """
-    生成后、rollout 前的轻量过滤：去掉明显为说明/prompt 泄漏、非一步正文的候选。
-
-    返回 ``(保留列表, {原因: 计数})``；原因键如 ``empty``、``too_long``、``prompt_leak_en`` 等。
-    """
     reasons: Counter[str] = Counter()
     kept: list[dict[str, Any]] = []
     prompt_head = (original_prompt or "").strip()[:280]
@@ -222,17 +199,6 @@ def filter_candidates_before_rollout(
 
 
 class E2LookaheadSampler:
-    """
-    在给定 **segmented trajectory** 行（dict）与 ``step_index`` 上，
-    生成候选步并对每个候选做 greedy rollout，组装 ``CandidateRollout`` 列表。
-
-    依赖已注入的 ``ModelService``（与 E1 脚本相同用法）。
-
-    每次 ``sample_step_candidates_and_rollouts`` 返回后，可读取
-    ``last_raw_candidate_count`` / ``last_dedup_candidate_count`` / ``last_filtered_candidate_count``
-    及 ``last_filtered_out_reasons``。
-    """
-
     def __init__(self, model: ModelService) -> None:
         self._model = model
         self.last_raw_candidate_count: int = 0
@@ -247,14 +213,6 @@ class E2LookaheadSampler:
         step_index: int,
         config: E2LookaheadSamplerConfig,
     ) -> list[CandidateRollout]:
-        """
-        从 ``sample_record`` 读取 ``parsed_steps``，在 ``step_index`` 处生成 top-k 候选，
-        再对每个候选 rollout 到最终答案并抽取/规范化答案，返回 ``CandidateRollout`` 列表。
-
-        ``sample_record`` 须与 E1 ``segmented_trajectory`` JSONL 一行兼容：
-        ``parsed_steps``、``prompt``（或 ``original_prompt``）、``question``、``sample_id``、
-        ``gold_answer`` / ``gold_answer_normalized`` 等。
-        """
         parsed_steps = sample_record.get("parsed_steps")
         if not isinstance(parsed_steps, list) or not parsed_steps:
             raise ValueError("sample_record 缺少非空 parsed_steps（list）")
@@ -329,7 +287,6 @@ class E2LookaheadSampler:
         self.last_filtered_out_reasons = filt_reasons
 
         if not config.rollout_to_final:
-            # TODO: 仅候选、不续写时的特征与缓存格式
             return self._candidates_only_rollouts(
                 sample_id=sample_id,
                 question=question,
@@ -432,14 +389,8 @@ class E2LookaheadSampler:
         return out
 
 
-# ---------------------------------------------------------------------------
-# 旧骨架入口（保留占位，避免未改动的 import 断裂）
-# ---------------------------------------------------------------------------
-
 @dataclass
 class LookaheadSamplerConfig:
-    """兼容旧名；新代码请用 ``E2LookaheadSamplerConfig``。"""
-
     max_lookahead_tokens: int = 128
     n_branches: int = 1
 
@@ -449,7 +400,6 @@ def iter_lookahead_jobs(
     *,
     cfg: LookaheadSamplerConfig | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """将 manifest 行展开为待执行的 lookahead 任务（占位）。"""
     _ = cfg
     for row in manifest_rows:
         yield dict(row)
@@ -459,6 +409,5 @@ def run_lookahead_sampling(
     cfg: dict[str, Any],
     project_root: Path,
 ) -> list[Path]:
-    """从 YAML 配置驱动整段 lookahead 写出（占位）。"""
     _ = (cfg, project_root)
     return []

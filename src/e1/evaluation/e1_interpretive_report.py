@@ -1,8 +1,3 @@
-"""
-从 ``run_e1_statistics`` 产出的 ``report`` 字典（与 ``report.json`` 同构）生成
-面向研究者的解读型 Markdown（英文），不改动统计算法。
-"""
-
 from __future__ import annotations
 
 from typing import Any
@@ -16,7 +11,7 @@ def _f(x: Any, *, nd: int = 4) -> str:
     if isinstance(x, (int,)) and not isinstance(x, bool):
         return str(x)
     if isinstance(x, float):
-        if x != x:  # NaN
+        if x != x:
             return "—"
         return f"{x:.{nd}f}".rstrip("0").rstrip(".")
     return str(x)
@@ -42,7 +37,6 @@ def _overall_verdict(
     wr_has: Any,
     wr_no: Any,
 ) -> str:
-    """审慎的一句话总结，不夸大。"""
     if total_cptp <= 0 or samples_with_any <= 0:
         return (
             "This run does **not** provide evidence for weak CPTP under the tested steps; "
@@ -62,10 +56,6 @@ def _overall_verdict(
 
 
 def render_interpretive_report_md(report: dict[str, Any]) -> str:
-    """
-    生成 ``report.md`` 全文（英文）。输入为与 ``report.json`` 相同的顶层结构：
-    ``run_id``, ``generated_at_utc``, ``input_files``, ``config_path``, ``out_dir``, ``aliases``, ``raw``。
-    """
     raw = report.get("raw") or {}
     s = raw.get("summary") or {}
     ss = raw.get("summary_sample_level")
@@ -134,7 +124,6 @@ def render_interpretive_report_md(report: dict[str, Any]) -> str:
         else f"`{cfg}`"
     )
 
-    # Executive summary
     exec_lines = [
         f"This run summarizes **{n_samples}** evaluated samples and **{tested}** tested step records "
         f"(rows in the bifurcation JSONL). **CPTP density** is computed over **`{denom_key}`**, "
@@ -177,7 +166,6 @@ def render_interpretive_report_md(report: dict[str, Any]) -> str:
         )
     )
 
-    # Section 3 helper text
     def _block_scale() -> list[str]:
         return [
             f"- **`n_samples`**: **{_f(n_samples)}** — number of distinct `sample_id` values represented in the bifurcation JSONL.",
@@ -239,7 +227,6 @@ def render_interpretive_report_md(report: dict[str, Any]) -> str:
         ]
         return lines
 
-    # Key metrics table
     table_rows = [
         ("scale", "total_samples", n_samples, "Number of samples represented in bifurcation rows."),
         ("scale", "tested_step_records", tested, "Rows in bifurcation JSONL; density denominator for weak CPTP."),

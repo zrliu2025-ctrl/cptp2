@@ -1,15 +1,3 @@
-"""
-在已切分主轨迹的第 ``current_step_index`` 步处，生成多条「当前步」续写候选。
-
-做法：将 ``original_prompt`` 作为 user 侧上下文，将 ``S_1..S_{i-1}`` 拼成 assistant 前缀，
-再调用 ``ModelService.generate_step_candidates_with_scores``。
-
-默认 ``stop_on_newline=False``、按当前步 ``token_count`` 设 ``max_step_tokens``，并在输出侧
-剥离 ``</think>``、只保留首行，避免「遇换行即停」只得到思维链模板的一小段或单 token。
-
-``question`` 仅用于记录与下游；实际续写上下文以 ``original_prompt`` 为准（应与主轨迹生成时一致）。
-"""
-
 from __future__ import annotations
 
 import copy
@@ -21,7 +9,6 @@ if TYPE_CHECKING:
     from shared.model.model_service import ModelService
 
 def strip_thinking_preamble(text: str) -> str:
-    """去掉 leading ``...``</think>`` / ``</think>`` 及之前内容，便于得到正文。"""
     s = text
     for marker in ("`</think>`", "</think>"):
         if marker in s:
@@ -37,7 +24,6 @@ def finalize_candidate_step_text(
     strip_thinking: bool,
     first_line_only: bool,
 ) -> str:
-    """剥离思维链后，可选只保留首条非空行作为「一整步」。"""
     s = raw
     if strip_thinking:
         s = strip_thinking_preamble(s)
@@ -54,11 +40,6 @@ def build_assistant_prefix_before_step(
     parsed_steps: list[dict[str, Any]],
     current_step_index: int,
 ) -> str:
-    """
-    第 ``current_step_index`` 步之前已生成的 assistant 文本（即 ``S_1`` 到 ``S_{i-1}``）。
-
-    ``current_step_index == 0`` 时前缀为空串。
-    """
     if current_step_index <= 0:
         return ""
     if current_step_index > len(parsed_steps):
@@ -81,20 +62,6 @@ def generate_candidate_steps_at_index(
     strip_thinking: bool = True,
     first_line_only: bool = True,
 ) -> dict[str, Any]:
-    """
-    为 ``parsed_steps[current_step_index]`` 生成 ``top_k`` 条候选续写（单步内容）。
-
-    默认 ``stop_on_newline=False``：不少后端在正文前输出带换行的模板/思维链，
-    若 ``stop_on_newline=True`` 会在第一个换行处截断，得到极短片段而非整步。
-
-    ``max_step_tokens`` 为 ``None`` 时，按当前步 ``token_count`` 粗估为
-    ``max(64, min(384, token_count * 2))``，避免一次续写跑过多后续步。
-
-    ``first_line_only=True`` 时，在剥离思维链后只保留首条非空行，对应「一行一步」主轨迹形态。
-
-    返回中包含 ``original_step``（该步完整字典副本）及 ``candidates`` 列表。
-    ``generation_score`` 在服务端返回 ``logprobs`` 时填充，否则为 ``None``。
-    """
     if not parsed_steps:
         raise ValueError("parsed_steps 为空")
     if current_step_index < 0 or current_step_index >= len(parsed_steps):

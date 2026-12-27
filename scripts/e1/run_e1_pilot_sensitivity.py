@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""
-E1 Pilot 敏感性：多 top_k、多 step 切分模式，比较 CPTP 集合 Jaccard 与密度变化。
-
-读取 ``configs/e1/e1_pilot.yaml``，写出 segmented / rollouts / bifurcation 子目录及 ``sensitivity_report.json``。
-
-示例：
-  PYTHONPATH=src python scripts/e1/run_e1_pilot_sensitivity.py
-  PYTHONPATH=src python scripts/e1/run_e1_pilot_sensitivity.py --config configs/e1/e1_pilot.yaml
-"""
 
 from __future__ import annotations
 
@@ -63,7 +54,6 @@ def run_combo(
     rollout_max_tokens: int,
     rollout_root: Path,
 ) -> list[dict[str, object]]:
-    """对一组已切分样本跑候选 + rollout + bifurcation 行。"""
     bifurcation_rows: list[dict[str, object]] = []
     rollout_root.mkdir(parents=True, exist_ok=True)
 

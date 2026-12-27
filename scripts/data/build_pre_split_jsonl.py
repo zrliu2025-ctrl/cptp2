@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""
-从仓库随附原始数据生成 ``src/shared/data/train/*.jsonl`` 与 ``test/*.jsonl``。
-
-- **gsm8k**：按记录 ``split`` 字段写入 ``train/gsm8k.jsonl``、``test/gsm8k.jsonl``（与官方一致）。
-- **math500**：默认仍按行序 **前 400 / 后 100** 写入合成 ``split``。若需与某次 probe 的 GroupShuffleSplit 完全一致，请改跑 ``scripts/data/export_math500_from_probe_resplit.py``（默认对齐 ``20260407T150006Z``）。
-- **ceval_dev**：无 ``split`` 时按行序 **前 208 条 train / 后 52 条 test**（共 260），并写入合成 ``split``。
-
-用法（仓库根）::
-
-  python scripts/data/build_pre_split_jsonl.py
-
-重新生成会覆盖同名 JSONL。
-"""
 
 from __future__ import annotations
 

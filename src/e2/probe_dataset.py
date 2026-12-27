@@ -1,10 +1,3 @@
-"""
-由 ``boundary_labels.jsonl``（``StepBoundaryRecord`` 行）构建最小 probe 数据集（``ProbeDatasetRow``）。
-
-- **一行输入 → 一行输出**，不静默丢弃；非对象 JSON 或解析失败会报错并标明行号。
-- 不依赖 tokenizer；``step_token_len_est`` 为可复现的启发式估计。
-"""
-
 from __future__ import annotations
 
 import csv
@@ -22,12 +15,6 @@ from e2.schema import CandidateRollout, ProbeDatasetRow, StepBoundaryRecord
 def answer_distribution_stats_from_rollouts(
     rollouts: Sequence[CandidateRollout],
 ) -> tuple[float, float, float, float]:
-    """
-    对非空 ``final_answer_normalized`` 计经验分布，返回
-    ``(step_entropy 自然底, top1_prob, top2_prob, top1_top2_gap)``。
-
-    无 rollout 或无非空答案时全为 0；仅一种答案时熵为 0、top1=1、gap=1。
-    """
     norms = [(r.final_answer_normalized or "").strip() for r in rollouts]
     norms = [n for n in norms if n]
     if not norms:
@@ -47,12 +34,6 @@ def answer_distribution_stats_from_rollouts(
 
 
 def estimate_step_token_len(text: str) -> int:
-    """
-    极简稳定估计：
-    - 空串 → 0
-    - 英文为主（较多空白分词、CJK 占比低）→ ``len(text.split())``，至少为 1
-    - 中文为主 → ``(字符数 + 2) // 3``
-    """
     t = (text or "").strip()
     if not t:
         return 0
@@ -66,18 +47,15 @@ def estimate_step_token_len(text: str) -> int:
 
 
 def step_char_len_of(original_step_text: str) -> int:
-    """原始步文本字符长度（含空白），与协议一致。"""
     return len(original_step_text or "")
 
 
 def count_nonempty_lines(path: Path) -> int:
-    """物理行中非空（strip 后非空）行数，与解析迭代次数一致。"""
     with path.open(encoding="utf-8") as f:
         return sum(1 for line in f if line.strip())
 
 
 def iter_nonempty_lines(path: Path) -> Iterator[tuple[int, str]]:
-    """``(行号, strip 后内容)``，跳过空行；行号为文件中的物理行号（从 1 起）。"""
     with path.open(encoding="utf-8") as f:
         for lineno, line in enumerate(f, start=1):
             s = line.strip()
@@ -87,7 +65,6 @@ def iter_nonempty_lines(path: Path) -> Iterator[tuple[int, str]]:
 
 
 def boundary_record_to_probe_row(row: StepBoundaryRecord, *, split: str) -> ProbeDatasetRow:
-    """一步一条最小 probe 行（不复制 question / prefix / candidate_rollouts 等）。"""
     ost = row.original_step_text or ""
     h, p1, p2, gap = answer_distribution_stats_from_rollouts(row.candidate_rollouts or [])
     return ProbeDatasetRow(
@@ -112,12 +89,6 @@ def build_probe_dataset_from_boundary_jsonl(
     *,
     split: str = "train",
 ) -> tuple[list[ProbeDatasetRow], int]:
-    """
-    读取 boundary JSONL，**每条非空行**严格解析为一条 ``ProbeDatasetRow``。
-
-    Returns:
-        ``(rows, n_input_nonempty_lines)``；恒有 ``len(rows) == n_input_nonempty_lines``。
-    """
     n_in = count_nonempty_lines(boundary_jsonl)
     rows: list[ProbeDatasetRow] = []
     for lineno, s in iter_nonempty_lines(boundary_jsonl):
@@ -188,7 +159,6 @@ def summarize_probe_dataset_rows(
     *,
     n_input_nonempty_lines: int,
 ) -> dict[str, Any]:
-    """计数、标签分布、异常摘要（不依赖 boundary 全文，仅行内字段）。"""
     n = len(rows)
     b_pos = sum(1 for r in rows if r.boundary_label == 1)
     f_pos = sum(1 for r in rows if r.fate_critical_label == 1)
@@ -227,7 +197,6 @@ def summarize_probe_dataset_rows(
     }
 
 
-# 向后兼容旧名（若外部引用）
 def build_probe_examples_from_boundary_jsonl(
     boundary_jsonl: Path,
     *,

@@ -1,9 +1,3 @@
-"""
-MATH-500（JSONL）：与 GSM8K 统一的 ``GSM8KSample`` 形态，供 E1 闭环与 E2 前置 segmented 使用。
-
-原始字段：``problem``, ``solution``, ``answer``, ``unique_id`` 等。
-"""
-
 from __future__ import annotations
 
 import json
@@ -30,7 +24,6 @@ _BUNDLED_MATH500 = "MATH-500.jsonl"
 
 
 def default_math500_path() -> Path:
-    """仓库内随附 ``MATH-500.jsonl`` 路径（与 ``gsm8k_loader`` 同目录）。"""
     return Path(__file__).resolve().parent / _BUNDLED_MATH500
 
 
@@ -68,11 +61,6 @@ def load_math500(
     pilot_n: int | None = None,
     pilot_from_end: bool = False,
 ) -> list[E1UnifiedSample]:
-    """
-    从 MATH-500 风格 JSONL 加载；无 ``split`` 字段时整文件视为请求的 ``split``。
-
-    ``pilot_from_end`` 为真时取末尾 ``pilot_n`` 条，``sample_id`` 下标为全局位置（同 ``load_gsm8k``）。
-    """
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"数据文件不存在: {p.resolve()}")
@@ -97,7 +85,6 @@ def load_math500(
 
 
 def write_jsonl(samples: list[E1UnifiedSample], path: str | Path) -> None:
-    """将样本列表写入 JSONL（UTF-8）。"""
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8") as f:

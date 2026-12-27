@@ -1,6 +1,3 @@
-# E2 批量边界标注（segmented JSONL → lookahead → StepBoundaryRecord）
-# 读取 .yaml 需要 PyYAML；无第三方包时请用 configs/e2/e2_labeling.json
-
 experiment:
   id: E2
   name: cptp_boundary_labeling
@@ -15,15 +12,12 @@ paths:
 labeling:
   segmented_jsonl: outputs/closed_loop_smoke/20260401T074649Z/segmented_trajectories.jsonl
   out_jsonl: outputs/e2/boundary_labels/boundary_labels.jsonl
-  # 扩大默认规模；null = 每样本处理全部步
   max_samples: 20
   max_steps_per_sample: null
   top_k: 5
   model_id: 1
   rollout_max_tokens: 2048
   rollout_greedy: false
-  # 非贪心时的采样温度；略高利于多分支最终答案不一致（便于 boundary 正例）
   rollout_temperature: 1.0
-  # 过滤删光时回退到去重后的候选（避免 filtered_candidate_count=0 且无 rollout）
   filter_fallback_when_empty: true
   filter_fallback_cap: null

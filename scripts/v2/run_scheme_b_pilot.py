@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resumable Scheme-B pilot: frozen Solo -> eligible steps -> labels -> independent Probe."""
+"""Run development pipeline: solo generation, labeling, and probe training."""
 
 from __future__ import annotations
 

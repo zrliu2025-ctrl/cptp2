@@ -1,4 +1,4 @@
-"""Rollout-independent, inexpensive step features for CPTP V2."""
+"""15-dimensional text and trajectory step features."""
 
 from __future__ import annotations
 
@@ -32,7 +32,6 @@ def _jaccard(a: set[str], b: set[str]) -> float:
 
 
 def independent_feature_dict(row: dict[str, Any]) -> dict[str, float]:
-    """Features depend only on question, prefix, step text and position."""
     question = str(row.get("question", ""))
     prefix = str(row.get("prefix_text", ""))
     step = str(row.get("original_step_text", ""))

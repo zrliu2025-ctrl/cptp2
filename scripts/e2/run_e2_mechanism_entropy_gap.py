@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""
-E2 收口实验 2：机制解释 — 比较 non_boundary / boundary_only / fate_critical 三类 step 的
-step_entropy 与 top1_top2_gap（样本数、均值、中位数）。
-
-另：按轨迹定义「相变点」为首个 boundary=1 或 fate_critical=1 的步；汇总相变点**之前**所有 step
-的熵/gap，与「临界点步」本身对比，用于判断相变点前是否更高熵、更小 gap。
-
-示例：
-  PYTHONPATH=src python scripts/e2/run_e2_mechanism_entropy_gap.py \\
-    --probe-dataset outputs/e2/probe_dataset/probe_dataset.jsonl
-"""
 
 from __future__ import annotations
 
@@ -89,7 +78,6 @@ def main() -> int:
             "top1_top2_gap": _stats(gap),
         }
 
-    # 相变点：每样本首个 boundary=1 或 fate=1 的 step_index
     by_sample: dict[str, list[ProbeDatasetRow]] = defaultdict(list)
     for r in rows:
         if r.sample_id:

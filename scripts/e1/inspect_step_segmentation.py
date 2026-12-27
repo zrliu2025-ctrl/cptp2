@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""
-人工抽查 step 切分质量（仅打印，不写文件）。
-
-目标（E1）：
-- 每题是否切成合理的 5–20 步
-- 有没有切得过碎 / 过粗（整段当一步）
-- prefix 重建后是否与原文（去空行后）一致
-"""
 
 from __future__ import annotations
 
@@ -109,4 +101,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

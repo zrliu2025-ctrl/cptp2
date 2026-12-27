@@ -28,7 +28,6 @@ run_round() {
   return 0
 }
 
-# Independent collaborator sampling rounds, all paired to exactly the same frozen Solo cache.
 run_round 1 "0,1,2,3,4"
 run_round 2 "5,6,7,8,9"
 run_round 3 "10,11,12,13,14"

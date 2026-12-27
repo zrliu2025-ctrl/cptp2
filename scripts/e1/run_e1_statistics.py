@@ -1,20 +1,4 @@
 #!/usr/bin/env python3
-"""
-读取 bifurcation JSONL 与 segmented JSONL，计算 E1 统计、写出 ``summary.json`` / ``summary.csv`` 与图表。
-
-额外输出（与主实验解耦，仅统计层）：
-  - ``summary_coverage.json`` / ``per_sample_coverage.csv``：usable 步覆盖度
-  - ``summary_position_bins.json``：归一化位置三分桶 CPTP 率
-  - ``summary_step_index_exposure.json``：按绝对 step_index 的暴露与率
-  - ``per_sample_full_summary.csv``、``cases_*.csv``：人工审查与附录
-  - ``plots/cptp_rate_by_position_bin.png``、``plots/cptp_rate_by_step_index.png``（需 matplotlib）
-
-示例：
-  PYTHONPATH=src python scripts/e1/run_e1_statistics.py \\
-    --bifurcation-jsonl outputs/bifurcation_labels/main_test_bifurcation.jsonl \\
-    --segmented-jsonl outputs/segmented_trajectories/main_test.jsonl \\
-    --out-dir results/e1
-"""
 
 from __future__ import annotations
 
@@ -81,11 +65,6 @@ def _write_report(
     summary_position_bins: dict | None = None,
     summary_step_index_exposure: dict | None = None,
 ) -> None:
-    """
-    将分散的 summary 合并到 ``out_dir/report/`` 下：
-    - report.json：机器读
-    - report.md：人类读（含常用别名）
-    """
     report_dir = out_dir / "report"
     report_dir.mkdir(parents=True, exist_ok=True)
 
@@ -138,17 +117,12 @@ def _write_report(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
-    # 解读增强版 Markdown（与 report.json 同源数据；面向研究者，英文）
     (report_dir / "report.md").write_text(
         render_interpretive_report_md(report), encoding="utf-8"
     )
 
 
 def _derive_out_dir_from_outputs_path(p: Path) -> Path | None:
-    """
-    若输入路径形如 ``<repo>/outputs/...``，则输出默认对齐到 ``<repo>/results/...``，
-    并保持相同的相对目录结构，便于对照同一轮 run。
-    """
     try:
         rel = p.resolve().relative_to((_ROOT / "outputs").resolve())
     except Exception:
@@ -195,13 +169,10 @@ def main() -> int:
         if out_dir is None:
             out_dir = _ROOT / "results" / "e1"
     out_dir.mkdir(parents=True, exist_ok=True)
-    # run metadata（最小落盘，避免混 run）
     run_id = out_dir.name
-    # step 选择策略元信息：尽量从 bifurcation 行里提取（若所有行一致）
     strategies = sorted({str(r.get("step_selection_strategy", "")).strip() for r in rows if str(r.get("step_selection_strategy", "")).strip()})
     step_selection = None
     if strategies:
-        # 若不一致，也把全部记录下来，避免误导
         params_set = []
         for r in rows:
             st = str(r.get("step_selection_strategy", "")).strip()
@@ -236,10 +207,8 @@ def main() -> int:
     print(f"summary -> {out_dir / 'summary.json'}", file=sys.stderr)
     print(f"        -> {out_dir / 'summary.csv'}", file=sys.stderr)
 
-    # sample-level 风险指标（新增输出）
     main_path = args.main_trajectory_jsonl
     if main_path is None:
-        # 轻量启发式：outputs/segmented_trajectories/X.jsonl -> outputs/main_trajectories/X.jsonl
         segp = args.segmented_jsonl
         try_guess = None
         parts = list(segp.parts)
@@ -249,7 +218,6 @@ def main() -> int:
         if try_guess and try_guess.is_file():
             main_path = try_guess
         else:
-            # 兼容 closed_loop_smoke 的落盘方式：同目录下固定文件名
             sibling = Path(segp).resolve().parent / "main_trajectories.jsonl"
             if sibling.is_file():
                 main_path = sibling
@@ -278,7 +246,6 @@ def main() -> int:
             file=sys.stderr,
         )
 
-    # 位置分布聚合（新增输出）
     pos_summary = compute_cptp_position_summary(rows, ts_map)
     pos_summary = {**meta, **pos_summary}
     (out_dir / "summary_position.json").write_text(
@@ -288,7 +255,6 @@ def main() -> int:
     print(f"position -> {out_dir / 'summary_position.json'}", file=sys.stderr)
     print(f"        -> {out_dir / 'first_cptp_per_sample.csv'}", file=sys.stderr)
 
-    # 终端摘要（简洁）
     print(
         "pos_summary:",
         "mean_first_cptp_pos_all=",
@@ -302,7 +268,6 @@ def main() -> int:
         file=sys.stderr,
     )
 
-    # 命运翻转与 strong CPTP（v1）聚合（新增输出）
     flip_summary = compute_flip_metrics_summary(rows)
     flip_summary = {**meta, **flip_summary}
     (out_dir / "summary_flip_metrics.json").write_text(
@@ -324,9 +289,6 @@ def main() -> int:
         file=sys.stderr,
     )
 
-    # ------------------------------------------------------------------
-    # 扩展分析：覆盖度 / 位置分桶 / step_index 暴露 / per-sample 表 / case shortlist
-    # ------------------------------------------------------------------
     usable_counts = load_usable_step_counts_from_segmented(args.segmented_jsonl)
     sample_order = load_segmented_sample_order(args.segmented_jsonl)
     summary_coverage = compute_coverage_summary(rows, usable_counts, step_selection)
@@ -385,7 +347,6 @@ def main() -> int:
         except ImportError as e:
             print(f"跳过绘图: {e}", file=sys.stderr)
 
-    # 自动汇总报告（每次运行都生成）
     _write_report(
         out_dir,
         meta=meta,

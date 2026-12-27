@@ -1,10 +1,3 @@
-"""
-C-Eval dev 子集（``ceval_dev.json``）：选择题，与 GSM8K / MATH-500 统一的 ``E1UnifiedSample`` 形态。
-
-原始字段：``question``（已含选项）、``answer``（选项字母）、``explaination``（数据文件内拼写）、
-``category``、``subject`` 等。不修改源 JSON。
-"""
-
 from __future__ import annotations
 
 import json
@@ -31,7 +24,6 @@ _BUNDLED_CEVAL_DEV = "ceval_dev.json"
 
 
 def default_ceval_dev_path() -> Path:
-    """仓库内随附 ``ceval_dev.json`` 路径（与 ``gsm8k_loader`` 同目录）。"""
     return Path(__file__).resolve().parent / _BUNDLED_CEVAL_DEV
 
 
@@ -71,11 +63,6 @@ def load_ceval_dev(
     pilot_n: int | None = None,
     pilot_from_end: bool = False,
 ) -> list[E1UnifiedSample]:
-    """
-    从 ``ceval_dev.json``（JSON 数组）加载；无 ``split`` 字段时整文件视为请求的 ``split``。
-
-    ``pilot_from_end`` 为真时取末尾 ``pilot_n`` 条，``sample_id`` 下标为全局位置（同 ``load_gsm8k``）。
-    """
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"数据文件不存在: {p.resolve()}")
@@ -100,7 +87,6 @@ def load_ceval_dev(
 
 
 def write_jsonl(samples: list[E1UnifiedSample], path: str | Path) -> None:
-    """将样本列表写入 JSONL（UTF-8）。"""
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8") as f:

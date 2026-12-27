@@ -1,16 +1,3 @@
-"""
-E2 Probe：最小 sklearn LogisticRegression baseline（Step 5）。
-
-默认特征与历史一致：``position_ratio`` + 长度估计。
-另支持 ``FEATURE_PRESETS`` 下的多组特征消融（含答案分布熵 / top 概率差等）。
-任务：``boundary_label`` / ``fate_critical_label``（二分类；标签 ``None`` 的行跳过）。
-配置与 ``run_probe_train`` 缺省任务为 ``fate_critical_label``（与 ``configs/e2/e2_probe.json``、一键流水线一致）。
-
-**Train/test 划分**：按 ``sample_id`` 分组（``GroupShuffleSplit``），同一题的全部 step 只出现在 train 或 test，
-不对 step 行做 stratify；配置项 ``test_size`` 表示测试集 **题（group）占比**（sklearn 语义），
-与测试集 **step 行数** 占比一般不完全相同。
-"""
-
 from __future__ import annotations
 
 import json
@@ -68,7 +55,6 @@ FEATURE_PRESET_ORDER: tuple[str, ...] = (
 
 
 def resolve_feature_preset(name: str | None) -> tuple[str, ...]:
-    """解析预设名；``None`` 时与历史默认一致（position + 两长度）。"""
     if name is None or name == "":
         return FEATURE_PRESETS["position_plus_length"]
     key = str(name).strip()
@@ -120,7 +106,6 @@ def build_xy_for_task(
     *,
     feature_names: tuple[str, ...] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, list[tuple[str, int]]]:
-    """丢弃 ``task`` 对应标签为 ``None`` 的行。"""
     fnames = resolve_feature_preset(None) if feature_names is None else feature_names
     X_list: list[np.ndarray] = []
     y_list: list[int] = []
@@ -159,8 +144,6 @@ def _safe_auprc(y_true: np.ndarray, y_score: np.ndarray) -> float | None:
 
 @dataclass
 class SklearnLogregProbeArtifact:
-    """``joblib`` 持久化；推理时 ``artifact.pipeline.predict_proba(X)``。"""
-
     pipeline: Pipeline
     task: str
     feature_names: tuple[str, ...] = FEATURE_NAMES
@@ -176,11 +159,6 @@ def write_probe_dataset_resplit_jsonl(
     test_sids: set[str],
     out_path: Path,
 ) -> None:
-    """
-    按训练阶段的 group split，为每条 probe 行写入 ``split``：``train`` / ``test`` / ``unused``。
-
-    ``unused``：该 ``sample_id`` 在有效训练矩阵中未出现（通常对应当前 task 下标签为 None 被跳过的题）。
-    """
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as f:
         for r in rows:
@@ -205,11 +183,6 @@ def _group_train_test_split_probe(
     test_size: float,
     random_state: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, int]:
-    """
-    按 ``sample_id``（``groups`` 与每行一一对应）做 **group-aware** 切分：同一 group 仅出现在 train 或 test。
-
-    使用 ``GroupShuffleSplit``（按 **group 比例** 抽测试组，非按 step 行比例）；不再对 step 行做 stratify。
-    """
     n = len(y)
     if n != len(groups):
         raise ValueError("groups 长度必须与 X/y 行数一致")
@@ -394,12 +367,6 @@ def run_probe_train(
     feature_preset: str | None = None,
     random_state: int | None = None,
 ) -> dict[str, Any]:
-    """
-    写出 ``model_filename``、``metrics.json``、``test_predictions.jsonl``、``probe_dataset_resplit.jsonl``。
-
-    Returns:
-        ``{"task", "metrics", "paths", "split"}``；``split`` 含 ``train_sample_ids`` / ``test_sample_ids`` 集合。
-    """
     pt = cfg.get("probe_train") or {}
     pd = cfg.get("probe_dataset") or {}
 
@@ -503,8 +470,6 @@ def run_probe_train(
 
 @dataclass
 class ProbeModelConfig:
-    """遗留占位；LogReg 训练请用 ``run_probe_train``。"""
-
     batch_size: int = 32
     max_epochs: int = 10
     learning_rate: float = 1e-4

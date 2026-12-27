@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""
-E2 收口实验 1：最优配置（默认 fate_critical_label + entropy_plus_gap）下多随机种子复验。
-
-每个 seed 独立执行：train/test 划分、probe 训练、离线 trigger 评估（含 random 策略用同一 seed）。
-
-输出 per-seed 命中率及 probe vs highest_step_char_len baseline 的均值、标准差、严格优于 baseline 的 seed 计数。
-
-示例：
-  PYTHONPATH=src python scripts/e2/run_e2_seed_stability.py \\
-    --config configs/e2/e2_probe.json \\
-    --seeds 42,43,44,45,46,47,48,49,50
-"""
 
 from __future__ import annotations
 

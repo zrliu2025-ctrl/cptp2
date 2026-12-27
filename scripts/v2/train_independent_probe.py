@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train/evaluate a V2 Probe whose features are independent of label rollouts."""
+"""Train L2-regularized logistic regression bifurcation probes."""
 
 from __future__ import annotations
 

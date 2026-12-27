@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""
-从某次流水线的 ``probe_dataset_resplit.jsonl`` 与同目录 ``pipeline_manifest.json``，
-将 **原始** ``ceval_dev.json`` 记录写入 ``src/shared/data/train/ceval_dev.jsonl``、
-``test/ceval_dev.jsonl``，使预切分与 probe 的 ``split`` 列（train/test）一致。
-
-``sample_id`` 须为 E1 形态 ``ceval_dev_{e1_split}_{index:05d}``（如 ``ceval_dev_test_00042`` 表示
-manifest 的 ``split`` + ``samples`` 截断池中的下标 42）。
-
-题池构造与 ``load_ceval_dev(..., pilot_from_end=False)`` 一致（含 ``samples`` 与全量长度的 ``min``）。
-
-**注意**：写出后仅含该次 run 使用的子集，不再等同仓库内原先全量 ceval 预切分。
-"""
 
 from __future__ import annotations
 

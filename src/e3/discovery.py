@@ -1,9 +1,4 @@
-"""
-自动发现最近一次 GSM8K 流水线的 E2 产物路径（probe / boundary / resplit）。
-
-避免写死绝对路径：扫描 ``outputs/pipeline_runs/*/pipeline_manifest.json``，按 manifest 修改时间取最新，
-且 ``dataset_name`` 为 ``gsm8k``（或 argv 中含 ``gsm8k``）。
-"""
+"""Locate pipeline manifests and sample ID lists."""
 
 from __future__ import annotations
 
@@ -16,8 +11,6 @@ from typing import Any, Iterator
 
 @dataclass(frozen=True)
 class E2ArtifactPaths:
-    """与 ``pipeline_manifest.json`` 字段对齐的最小集合。"""
-
     run_root: Path
     e2_probe_train_dir: Path
     e2_probe_dataset: Path
@@ -58,7 +51,6 @@ def _manifest_is_gsm8k(data: dict[str, Any]) -> bool:
 
 
 def discover_latest_gsm8k_e2(project_root: Path) -> E2ArtifactPaths | None:
-    """返回 mtime 最新的 GSM8K 流水线 E2 路径；若无则 ``None``。"""
     best: tuple[float, E2ArtifactPaths] | None = None
     for mf in _iter_pipeline_manifests(project_root):
         try:
@@ -114,7 +106,6 @@ def discover_latest_gsm8k_e2(project_root: Path) -> E2ArtifactPaths | None:
 
 
 def load_test_sample_ids_from_resplit(resplit_jsonl: Path) -> list[str]:
-    """自 ``probe_dataset_resplit.jsonl`` 读取 ``split==test`` 的 ``sample_id``（文件顺序去重）。"""
     if not resplit_jsonl.is_file():
         raise FileNotFoundError(f"probe resplit 不存在: {resplit_jsonl}")
     seen: set[str] = set()
@@ -141,12 +132,6 @@ def load_test_sample_ids_from_resplit(resplit_jsonl: Path) -> list[str]:
 
 
 def load_test_ids_from_path(path: Path) -> list[str]:
-    """
-    支持：
-    - 每行一个 id 的文本/jsonl
-    - JSON 数组 [..]
-    - JSON 对象 ``{"test_sample_ids": [...]}`` 或 ``{"sample_ids": [...]}``
-    """
     if not path.is_file():
         raise FileNotFoundError(path)
     raw = path.read_text(encoding="utf-8").strip()
@@ -181,13 +166,7 @@ def load_test_ids_from_path(path: Path) -> list[str]:
 
 
 def parse_model_ref(name: str) -> int:
-    """
-    ``model-4`` / ``model 4`` / ``model_4`` / ``4`` → 整数模型编号（与 ``models.json`` 键一致）。
-
-    允许 ``model`` 与数字之间为空格、连字符或下划线（YAML 里易写成 ``model 4``）。
-    """
     s = (name or "").strip()
-    # model-4 / model 4 / model_4 / model4
     m = re.fullmatch(r"model\s*[-_]?\s*(\d+)", s, flags=re.I)
     if m:
         return int(m.group(1))

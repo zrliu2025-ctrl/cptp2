@@ -1,19 +1,4 @@
 #!/usr/bin/env python3
-"""
-从某次流水线的 ``probe_dataset_resplit.jsonl`` 与 **同次 E1 的 manifest**，
-将 GSM8K 原始记录写入 ``src/shared/data/train/gsm8k.jsonl``、``test/gsm8k.jsonl``，
-使预切分与 **probe 的 GroupShuffleSplit（split 列 train/test）** 完全一致。
-
-``sample_id`` 须为 E1 使用的 ``{e1_split}_{index:05d}``（如 ``test_00042`` 表示在 manifest 的
-``split`` + ``samples`` 截断池中的下标 42）。
-
-**注意**：写出后这两个 JSONL **仅含该次 run 的题子集**（如 500 题），不再等同官方全量
-train/test；若需全量请重新跑 ``scripts/data/build_pre_split_jsonl.py``。
-
-用法::
-
-  python scripts/data/export_gsm8k_from_probe_resplit.py --run-root outputs/pipeline_runs/20260408T112612Z
-"""
 
 from __future__ import annotations
 

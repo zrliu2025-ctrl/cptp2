@@ -1,4 +1,4 @@
-"""E3 collaboration execution with explicit, testable termination semantics."""
+"""Collaboration execution routines for single-step, guarded, and full modes."""
 
 from __future__ import annotations
 
@@ -89,7 +89,7 @@ def run_solo(sample: GSM8KSample, main: ModelService, cfg: DecodeConfig, *, segm
         raw, _, _ = _main_generate(main, prompt, cfg)
         reason = "answer_detected" if _has_final_answer(raw) else ("empty_generation" if not raw.strip() else "completed_without_marker")
         error = None
-    except Exception as exc:  # API failures are experiment records, not corrupt partial runs.
+    except Exception as exc:
         raw, reason, error = "", "api_error", f"{type(exc).__name__}: {exc}"
     steps = segment_raw_response(raw, max_tokens_per_step=max_tokens_per_step, mode=segment_mode)
     return RunTrace(raw, raw, steps, None, [], 0, 0, timer.ms(), reason, _has_final_answer(raw), error)
@@ -100,7 +100,6 @@ def run_trigger_once_then_continue(
     segment_mode: SegmentMode, max_tokens_per_step: int, trigger: TriggerSelection,
     solo_raw_precomputed: str, parsed_steps_precomputed: list[ReasoningStep],
 ) -> RunTrace:
-    """Apply one collaboration to the frozen Solo path; never regenerate the Solo baseline."""
     timer = LatencyTimer()
     solo_raw, steps = solo_raw_precomputed, parsed_steps_precomputed
     if trigger.selected_step is None or not steps:
@@ -131,12 +130,6 @@ def run_guarded_trigger_once_then_continue(
     segment_mode: SegmentMode, max_tokens_per_step: int, trigger: TriggerSelection,
     solo_raw_precomputed: str, parsed_steps_precomputed: list[ReasoningStep],
 ) -> RunTrace:
-    """Propose a correction, then accept it only after a conservative second review.
-
-    The frozen Solo response is the fail-closed result for malformed verifier output,
-    uncertainty, or any API failure.  This is intentionally more conservative than
-    one-shot continuation for strong Solo baselines.
-    """
     proposed = run_trigger_once_then_continue(
         sample, main, collab, cfg,
         segment_mode=segment_mode,
@@ -182,7 +175,6 @@ def run_guarded_trigger_once_then_continue(
 
 
 def _continue_full_step(main: ModelService, *, question: str, main_prefix: str, feedback: str | None, cfg: DecodeConfig) -> tuple[str, int, int]:
-    # Feedback is user-side context. It is never appended to the assistant prefix.
     prompt = (
         f"Problem:\n{question}\n\nReasoning produced by you so far:\n{main_prefix or '(none)'}\n\n"
         + (f"External advice for the next step:\n{feedback}\n\n" if feedback else "")
@@ -202,13 +194,8 @@ def run_full_collaborative(
     segment_mode: SegmentMode, max_tokens_per_step: int,
     solo_raw_precomputed: str, parsed_steps_precomputed: list[ReasoningStep],
 ) -> RunTrace:
-    """Interleave main/collaborator calls with bounded steps and tokens, using frozen Solo only for comparison."""
     timer = LatencyTimer()
     q = sample["question"]
-    # Start from one frozen Solo step so the comparison and the intervention share
-    # the same initial trajectory.  Collaboration happens *before* every fresh
-    # main-model continuation, preventing a one-shot main answer from bypassing
-    # the collaborator on nearly every sample.
     seed_step = str(parsed_steps_precomputed[0]["step_text"]).strip() if parsed_steps_precomputed else ""
     prefix = seed_step
     records: list[CollabCallRecord] = []
@@ -248,7 +235,6 @@ def run_full_collaborative(
                 break
             continue
         empty_count = 0
-        # Keep only model-authored content in its prefix. Repeated chunks terminate safely.
         if cleaned in {x.strip() for x in prefix.splitlines() if x.strip()}:
             exit_reason = "repeated_generation"
             break

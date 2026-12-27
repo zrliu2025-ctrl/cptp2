@@ -1,9 +1,3 @@
-"""
-GSM8K 等数据加载子包（位于 ``shared/data``；顶层 ``data`` 包为兼容别名）。
-
-对外可从此处导入常用符号。
-"""
-
 from shared.data.ceval_dev_loader import default_ceval_dev_path, load_ceval_dev
 from shared.data.e1_dataset import load_e1_samples
 from shared.data.gsm8k_loader import (

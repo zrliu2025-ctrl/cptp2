@@ -1,10 +1,3 @@
-"""
-兼容别名（deprecated）：历史 ``from evaluation....`` 仍可用。
-
-- 答案工具 → ``shared.answer_extractor`` / ``shared.answer_normalizer``
-- E1 分叉与统计 → ``e1.evaluation....``
-"""
-
 from __future__ import annotations
 
 from e1.evaluation.bifurcation_labeler import (

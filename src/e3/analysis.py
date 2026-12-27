@@ -1,6 +1,4 @@
-"""
-聚合各策略目录下的 ``summary.json``，生成总表 CSV/Markdown。
-"""
+"""Aggregate per-strategy summaries into comparison tables."""
 
 from __future__ import annotations
 

@@ -1,5 +1,3 @@
-"""扰动：step 级候选与续写 rollout。"""
-
 from shared.perturbation.candidate_step_generator import (
     build_assistant_prefix_before_step,
     generate_candidate_steps_at_index,

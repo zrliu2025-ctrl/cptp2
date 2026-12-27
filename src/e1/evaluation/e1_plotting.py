@@ -1,7 +1,3 @@
-"""
-E1：基于 ``compute_e1_summary`` 结果的基础图表（matplotlib）。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -19,17 +15,11 @@ def _ensure_matplotlib():
 
 
 def render_e1_figures(summary: dict[str, Any], out_dir: str | Path) -> list[Path]:
-    """
-    在 ``out_dir/figures`` 下写出 PNG。
-
-    返回写出文件路径列表。
-    """
     plt = _ensure_matplotlib()
     out = Path(out_dir) / "figures"
     out.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
 
-    # 1) CPTP density 柱状图
     dens = summary.get("cptp_density")
     if dens is not None:
         fig, ax = plt.subplots(figsize=(4, 4))
@@ -43,7 +33,6 @@ def render_e1_figures(summary: dict[str, Any], out_dir: str | Path) -> list[Path
         plt.close(fig)
         written.append(fp)
 
-    # 2) 每题 CPTP 个数直方图
     hist = summary.get("cptp_count_histogram") or {}
     if hist:
         keys = sorted(int(k) for k in hist.keys())
@@ -59,7 +48,6 @@ def render_e1_figures(summary: dict[str, Any], out_dir: str | Path) -> list[Path
         plt.close(fig)
         written.append(fp)
 
-    # 3) CPTP 位置分布（标准归一化：step_index / max(total_steps - 1, 1)）
     pos = summary.get("cptp_normalized_positions") or []
     if pos:
         fig, ax = plt.subplots(figsize=(6, 4))
@@ -74,7 +62,6 @@ def render_e1_figures(summary: dict[str, Any], out_dir: str | Path) -> list[Path
         plt.close(fig)
         written.append(fp)
 
-    # 4) 有/无 CPTP 样本的最终错误率对比（仅绘制有定义的组）
     ra = summary.get("final_wrong_rate_samples_with_any_cptp")
     rn = summary.get("final_wrong_rate_samples_with_no_cptp")
     labels: list[str] = []
@@ -107,12 +94,6 @@ def render_e1_figures(summary: dict[str, Any], out_dir: str | Path) -> list[Path
 
 
 def render_cptp_position_figures(position_summary: dict[str, Any], out_dir: str | Path) -> list[Path]:
-    """
-    CPTP 位置分布相关基础图，写到 ``out_dir/plots`` 下：
-
-    - ``cptp_position_hist.png``：CPTP 归一化位置直方图
-    - ``first_cptp_correct_vs_wrong.png``：correct vs wrong 的 first CPTP 均值对比
-    """
     plt = _ensure_matplotlib()
     out = Path(out_dir) / "plots"
     out.mkdir(parents=True, exist_ok=True)
@@ -164,10 +145,6 @@ def render_cptp_position_figures(position_summary: dict[str, Any], out_dir: str 
 
 
 def render_position_bin_rate_figure(position_bins_summary: dict[str, Any], out_dir: str | Path) -> list[Path]:
-    """
-    在 ``out_dir/plots`` 下输出 ``cptp_rate_by_position_bin.png``：
-    weak CPTP rate 与 flip-strong rate 按 early/middle/late 三桶。
-    """
     plt = _ensure_matplotlib()
     out = Path(out_dir) / "plots"
     out.mkdir(parents=True, exist_ok=True)
@@ -206,9 +183,6 @@ def render_position_bin_rate_figure(position_bins_summary: dict[str, Any], out_d
 
 
 def render_step_index_exposure_figure(exposure_summary: dict[str, Any], out_dir: str | Path) -> list[Path]:
-    """
-    在 ``out_dir/plots`` 下输出 ``cptp_rate_by_step_index.png``。
-    """
     plt = _ensure_matplotlib()
     out = Path(out_dir) / "plots"
     out.mkdir(parents=True, exist_ok=True)

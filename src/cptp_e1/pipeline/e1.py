@@ -1,8 +1,3 @@
-"""
-E1 流水线：data → perturbation → generation → segmentation → evaluation → 写 results。
-
-当前为占位串联，便于扩展。
-"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,7 +11,6 @@ from cptp_e1.utils import logging_utils
 
 
 def run_e1_placeholder(cfg: dict, project_root: Path) -> None:
-    """读取配置，跑通占位步骤，写一条日志。"""
     paths_cfg = cfg.get("paths") or {}
     log_dir = project_root / paths_cfg.get("logs_dir", "logs")
     logging_utils.setup_file_log(log_dir / "e1_run.log")

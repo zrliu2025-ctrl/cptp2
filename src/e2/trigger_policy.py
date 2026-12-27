@@ -1,9 +1,3 @@
-"""
-E2 触发策略：离线评估（基于 ``test_predictions.jsonl`` + ``probe_dataset`` 对齐标签与特征）。
-
-不做真实协作重跑，仅比较各策略在测试折候选步上选中单步后，是否命中 ``boundary_label=1`` / ``fate_critical_label=1``。
-"""
-
 from __future__ import annotations
 
 import json
@@ -32,8 +26,6 @@ STRATEGY_NAMES: tuple[StrategyName, ...] = (
 
 @dataclass
 class MergedCandidate:
-    """测试折一行预测 + probe_dataset 对齐后的候选触发步。"""
-
     sample_id: str
     step_index: int
     y_score: float
@@ -44,7 +36,6 @@ class MergedCandidate:
 
 
 def load_probe_dataset_index(path: Path) -> dict[tuple[str, int], ProbeDatasetRow]:
-    """``(sample_id, step_index)`` → 行。"""
     out: dict[tuple[str, int], ProbeDatasetRow] = {}
     with path.open(encoding="utf-8") as f:
         for line in f:
@@ -75,7 +66,6 @@ def merge_test_predictions_with_probe(
     test_pred_rows: list[dict[str, Any]],
     probe_by_key: dict[tuple[str, int], ProbeDatasetRow],
 ) -> tuple[list[MergedCandidate], int]:
-    """返回合并后的候选列表（扁平），及因缺少 probe 对齐而跳过的行数。"""
     merged: list[MergedCandidate] = []
     skipped = 0
     for row in test_pred_rows:
@@ -113,7 +103,6 @@ def _pick_max_tie_smallest_step(
     cands: list[MergedCandidate],
     key_fn: Callable[[MergedCandidate], float],
 ) -> MergedCandidate:
-    """主键最大；并列时选更小 ``step_index``。"""
     return max(cands, key=lambda r: (key_fn(r), -r.step_index))
 
 
@@ -140,12 +129,6 @@ def evaluate_offline_trigger_strategies(
     *,
     random_seed: int,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """
-    对每个 ``sample_id``、每种策略选唯一 trigger step，统计命中率与 ``step_index`` 分布。
-
-    Returns:
-        ``(summary_dict, flat_selection_rows)``；summary 不含逐条 selections，明细写入 jsonl。
-    """
     sample_ids = sorted(groups.keys())
     n_samples = len(sample_ids)
 
@@ -205,12 +188,6 @@ def run_offline_trigger_hit_evaluation(
     out_dir: Path,
     random_seed: int,
 ) -> dict[str, Any]:
-    """
-    读入测试预测与 probe 数据集，写出 ``offline_trigger_summary.json``（汇总指标与 ``step_index`` 分布）与 ``offline_trigger_selections.jsonl``（逐策略逐样本选中明细）。
-
-    Returns:
-        汇总 dict（与写出 summary JSON 内容一致）。
-    """
     test_rows = load_test_predictions_rows(test_predictions_jsonl)
     probe_idx = load_probe_dataset_index(probe_dataset_jsonl)
     merged, skipped = merge_test_predictions_with_probe(test_rows, probe_idx)
@@ -236,15 +213,8 @@ def run_offline_trigger_hit_evaluation(
     return summary
 
 
-# ---------------------------------------------------------------------------
-# 遗留骨架（manifest + 占位打分）；新流水线请用 ``run_offline_trigger_hit_evaluation``
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class TriggerEvalConfig:
-    """评估运行参数占位。"""
-
     probe_checkpoint: Path
     eval_manifest: Path
     out_dir: Path
@@ -279,10 +249,6 @@ def decisions_from_scores(
 
 
 def run_trigger_eval(cfg: dict[str, Any], project_root: Path) -> tuple[Path, dict[str, Any] | None]:
-    """
-    若配置含 ``trigger_eval``，执行离线命中率评估并返回 ``(out_dir, summary)``；
-    否则走旧版 manifest 骨架，返回 ``(out_dir, None)``。
-    """
     te = cfg.get("trigger_eval")
     if isinstance(te, dict) and te.get("test_predictions_jsonl"):
         seed = int(te.get("random_seed", cfg.get("experiment", {}).get("seed", 42)))

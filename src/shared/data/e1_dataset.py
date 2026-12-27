@@ -1,7 +1,3 @@
-"""
-E1 数据入口：按 ``dataset_name`` 分发到 GSM8K / MATH-500 / ceval_dev 加载器，返回统一样本 dict。
-"""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -24,11 +20,6 @@ def load_e1_samples(
     pilot_from_end: bool = False,
     question_key: QuestionKey = "question",
 ) -> list[GSM8KSample] | list[E1UnifiedSample]:
-    """
-    加载 E1 闭环用样本列表；``math500`` / ``ceval_dev`` 时每条含对应 ``dataset_name``。
-
-    ``pilot_from_end``：见各 loader；为真时取 split 内末尾 ``pilot_n`` 条且 ``sample_id`` 全局编号。
-    """
     dn = (dataset_name or "gsm8k").strip().lower()
     path = Path(dataset_path)
     if dn == "math500":

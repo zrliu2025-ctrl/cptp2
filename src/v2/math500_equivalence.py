@@ -1,9 +1,4 @@
-"""Deterministic MATH-500 answer canonicalization without test-result tuning.
-
-This follows the normalization style used by common MATH benchmark graders:
-remove presentation-only LaTeX, normalize fractions/square roots, strip simple
-units, and compare canonical strings or exact rational values.
-"""
+"""MATH-500 answer canonicalization and equivalence checks."""
 from __future__ import annotations
 
 import re
@@ -15,12 +10,11 @@ def _fix_sqrt(s: str) -> str:
 
 
 def _fix_frac(s: str) -> str:
-    # \frac12 -> \frac{1}{2}; deliberately only handles single-token operands.
+    # \frac12 -> \frac{1}{2} for single-token operands
     return re.sub(r"\\frac\s*([^\s\{])\s*([^\s\{])", r"\\frac{\1}{\2}", s)
 
 
 def _unwrap_text(s: str) -> str:
-    # Preserve textual answers while removing their presentation wrapper.
     while True:
         t = re.sub(r"\\(?:text|mathrm|operatorname)\{([^{}]*)\}", r"\1", s)
         if t == s:
@@ -38,18 +32,13 @@ def canonical_math500_answer(value: str | None) -> str:
     s = s.replace("\\dfrac", "\\frac").replace("\\tfrac", "\\frac")
     s = s.replace("\\!", "").replace("\\,", "").replace("~", "")
     s = s.replace("−", "-").replace("–", "-")
-    # Benchmark convention: ignore a pure trailing unit attached to a numeric/
-    # symbolic value, while preserving genuinely textual answers such as
-    # ``\text{Evelyn}``.
     s = re.sub(r"(?<=[0-9}])\s*\\(?:text|mathrm)\{[^{}]*\}$", "", s)
     s = _unwrap_text(s)
     s = _fix_sqrt(_fix_frac(s))
     s = re.sub(r"\^\{?\\circ\}?", "", s)
     s = re.sub(r"\s+", "", s)
     s = s.replace(",", "")
-    # Harmless trailing punctuation from model answers.
     s = s.rstrip(".。")
-    # Normalize redundant outer braces, but retain tuple parentheses.
     while len(s) >= 2 and s[0] == "{" and s[-1] == "}":
         s = s[1:-1]
     return s.lower()

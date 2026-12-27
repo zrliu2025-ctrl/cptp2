@@ -1,7 +1,3 @@
-"""
-E1 主推理轨迹：单模型、greedy、逐步换行 + 末行 ``####`` 答案格式。
-"""
-
 from __future__ import annotations
 
 from typing import Any, TYPE_CHECKING
@@ -15,9 +11,6 @@ if TYPE_CHECKING:
 
 
 def build_main_trajectory_prompt(question: str) -> str:
-    """
-    构造主轨迹 user prompt：要求 step-by-step、每步换行、末行 ``####`` 数值。
-    """
     q = (question or "").strip()
     return (
         "请用逐步推理解决下列数学题。必须遵守：\n"
@@ -34,7 +27,6 @@ def generate_main_trajectory_record(
     prompt: str,
     raw_response: str,
 ) -> dict[str, Any]:
-    """组装 JSONL 一行所需的字段（含抽取与判分）。"""
     gold_raw = sample[FIELD_GOLD_ANSWER_NORMALIZED]
     final_raw = extract_predicted_answer_raw(raw_response)
     dn = sample.get("dataset_name")  # type: ignore[union-attr]
@@ -65,7 +57,6 @@ def run_main_trajectory_for_sample(
     *,
     max_tokens: int = 2048,
 ) -> dict[str, Any]:
-    """对单条样本：greedy 生成完整回复并返回记录字典。"""
     prompt = build_main_trajectory_prompt(sample[FIELD_QUESTION])
     raw = svc.generate_full_response(prompt, greedy=True, max_tokens=max_tokens)
     return generate_main_trajectory_record(sample, prompt=prompt, raw_response=raw)

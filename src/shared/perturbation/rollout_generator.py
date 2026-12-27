@@ -1,10 +1,3 @@
-"""
-从某个 candidate step 起，用同一模型 **greedy** 续写直至输出最终答案。
-
-assistant 状态为：``S_1..S_{i-1}``（主轨迹前缀）+ **candidate** 作为第 ``i`` 步，
-再调用 ``continue_from_prefix`` 得到后续续写，拼成 ``full_rollout_text`` 并抽取答案。
-"""
-
 from __future__ import annotations
 
 from typing import Any, TYPE_CHECKING
@@ -22,11 +15,6 @@ def build_assistant_prefix_through_candidate(
     step_index: int,
     candidate_text: str,
 ) -> str:
-    """
-    将第 ``step_index`` 步替换为 ``candidate_text`` 后的 assistant 前缀：
-
-    ``steps_to_prefix(S_1..S_{i-1}) + \\n + candidate``（首步无前缀时仅 candidate）。
-    """
     before = build_assistant_prefix_before_step(parsed_steps, step_index)
     cand = (candidate_text or "").strip()
     if not before:
@@ -47,11 +35,6 @@ def greedy_rollout_from_candidate(
     greedy: bool = True,
     rollout_temperature: float | None = None,
 ) -> tuple[str, str]:
-    """
-    返回 ``(full_rollout_text, continuation_only)``。
-    ``full_rollout_text`` = 前缀（含 candidate 步）+ 模型续写。
-    ``greedy=False`` 时使用较高温度续写，便于 E2 边界步上产生答案分歧。
-    """
     model.user_prompt_for_prefix = original_prompt
     prefix_through = build_assistant_prefix_through_candidate(
         parsed_steps, step_index, candidate_text
@@ -80,7 +63,6 @@ def rollout_one_candidate(
     rollout_temperature: float | None = None,
     dataset_name: str | None = None,
 ) -> dict[str, Any]:
-    """单条 candidate 的续写结果（含答案抽取与判分）；默认 greedy，与 E2 配置对齐时可关闭。"""
     full, _ = greedy_rollout_from_candidate(
         original_prompt=original_prompt,
         parsed_steps=parsed_steps,
@@ -121,11 +103,6 @@ def collect_rollouts_for_step(
     selected_step_indices: list[int] | None = None,
     dataset_name: str | None = None,
 ) -> dict[str, Any]:
-    """
-    对同一 ``step_index`` 下所有 candidate 独立续写，并汇总为一条记录。
-
-    ``candidates`` 每项至少含 ``candidate_text``；``candidate_id`` 可选。
-    """
     step_id = int(parsed_steps[step_index].get("step_id", step_index))
     outs: list[dict[str, Any]] = []
     for i, c in enumerate(candidates):

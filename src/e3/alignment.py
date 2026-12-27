@@ -1,4 +1,4 @@
-"""Strict alignment of frozen E3 Solo trajectories with one explicit E2 pipeline run."""
+"""Trajectory alignment checks between E2 labels and E3 runs."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ def _resolve_manifest_path(project_root: Path, value: str) -> Path:
         q = (project_root / p).resolve()
         if q.is_file():
             return q
-    # Old manifests contain absolute paths from the same repository on another host.
     marker = "/outputs/"
     if marker in value:
         q = project_root / "outputs" / value.split(marker, 1)[1]

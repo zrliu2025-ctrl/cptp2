@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""
-批量生成 GSM8K 主推理轨迹（单模型、greedy），写入 JSONL。
-
-示例：
-  python scripts/e1/run_main_trajectory.py --split test --pilot-n 5
-  python scripts/e1/run_main_trajectory.py --split train --model-id 3 --out outputs/main_trajectories/train.jsonl
-"""
 
 from __future__ import annotations
 

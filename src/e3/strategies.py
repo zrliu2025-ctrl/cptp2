@@ -1,4 +1,4 @@
-"""E3 trigger-selection policies operating on a frozen Solo trajectory."""
+"""Trigger selection policies on frozen trajectories."""
 
 from __future__ import annotations
 
@@ -98,7 +98,6 @@ def select_offline_e2_risk_once(
     alignments: Sequence[StepAlignment], *, pipeline: Any, feature_names: tuple[str, ...],
     risk_threshold: float = 0.0,
 ) -> TriggerSelection:
-    """Score only strictly aligned, precomputed E2 test rows; never manufacture missing features."""
     if not alignments:
         return TriggerSelection(None, [], "no_steps", aligned=False, alignment_reason="no_steps", strategy_label="offline E2 risk score trigger")
     bad = [a for a in alignments if not a.aligned]
@@ -131,7 +130,6 @@ def select_offline_e2_risk_once(
 def select_probe_top1_once(
     step_texts: Sequence[str], sample_id: str, *, pipeline: Any, feature_names: tuple[str, ...], alignments: Sequence[StepAlignment] | None = None
 ) -> TriggerSelection:
-    """Compatibility name; now requires authentic aligned E2 rows and never inserts zeros."""
     if alignments is None:
         raise ValueError("probe_top1_once requires offline E2 alignments; zero-filled online features are forbidden")
     return select_offline_e2_risk_once(alignments, pipeline=pipeline, feature_names=feature_names)

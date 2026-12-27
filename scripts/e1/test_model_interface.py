@@ -1,8 +1,4 @@
 #!/usr/bin/env python3
-"""调用 ModelService 新接口的冒烟测试（需可访问 models.json 中的节点）。
-示例：
-  python scripts/e1/test_model_interface.py --model-id 3
-"""
 
 from __future__ import annotations
 
@@ -10,7 +6,6 @@ import argparse
 import sys
 from pathlib import Path
 
-# 保证可导入 src.model
 _ROOT = Path(__file__).resolve().parents[2]
 _SRC = _ROOT / "src"
 for p in (_SRC, _ROOT):
@@ -35,7 +30,6 @@ def main() -> int:
 
     ok = True
 
-    # 1) 单独 prompt 能返回非空
     print("\n--- [检查] 单独 prompt -> generate_full_response ---")
     r1 = svc.generate_full_response("只回答数字：2+3=", greedy=True, max_tokens=32)
     print("  回复:", repr(r1[:300]))
@@ -45,7 +39,6 @@ def main() -> int:
     else:
         print("  OK: 非空")
 
-    # 2) greedy：同一题连打两次应一致（temperature=0；若服务端忽略 temperature 可能仍不一致）
     print("\n--- [检查] greedy 稳定性（两次相同 prompt）---")
     q = "只回答一个字母：下一个拉丁字母 after A is"
     a1 = svc.generate_full_response(q, greedy=True, max_tokens=8)
@@ -60,7 +53,6 @@ def main() -> int:
         print("  FAIL: 空回复")
         ok = False
 
-    # 3) generate_step_candidates：条数与换行约束
     svc.user_prompt_for_prefix = "计算 7+8，分步写，每步一行。"
     print("\n--- [检查] generate_step_candidates(top_k=3, stop_on_newline=True) ---")
     cands = svc.generate_step_candidates("步骤1：", top_k=3, stop_on_newline=True, max_tokens=64)

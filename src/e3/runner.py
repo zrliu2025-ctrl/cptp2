@@ -1,4 +1,4 @@
-"""Reproducible E3 triggered-collaboration experiment runner."""
+"""Triggered collaboration experiment runner."""
 
 from __future__ import annotations
 
@@ -325,8 +325,6 @@ def run_one_strategy(
             with api_log.open("a", encoding="utf-8") as f:
                 f.write(json.dumps({"time": _utc(), "phase": strategy, "sample_id": sid, "error": api_error}, ensure_ascii=False) + "\n")
         pred, fallback_correct = is_correct(final_raw, sample)
-        # Official E3 accuracy is strict: a model answer without the required
-        # GSM8K `####` terminator is unparseable and therefore incorrect.
         correct = bool(parseable and fallback_correct)
         selected_alignment = next((a for a in aligns if a.step_index == sel.selected_step), None)
         label = selected_alignment.boundary_row if selected_alignment and selected_alignment.aligned else None

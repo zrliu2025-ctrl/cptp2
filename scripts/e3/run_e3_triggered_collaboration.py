@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stable executable wrapper for the E3 runner."""
+"""CLI entry point for E3 triggered collaboration."""
 
 from __future__ import annotations
 

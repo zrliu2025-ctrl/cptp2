@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline upper-bound analysis over previously collected intervention trials."""
+"""Offline oracle analysis over collected intervention trials."""
 
 from __future__ import annotations
 

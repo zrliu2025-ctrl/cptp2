@@ -1,21 +1,4 @@
 #!/usr/bin/env python3
-"""
-E2 收口实验 3：扩样复验 — 在保持真值构造与最优配置（fate_critical_label + entropy_plus_gap）不变时，
-使用更大 boundary 标注集重建 probe_dataset，再训练 probe 并跑离线 trigger。
-
-默认读取 ``configs/e2/e2_probe_scale.json``（boundary 指向 ``boundary_labels_scale``）。
-若扩样标注尚未生成，可先运行::
-
-  PYTHONPATH=src python scripts/e2/run_e2_boundary_labeling.py \\
-    --config configs/e2/e2_labeling_scale.json --overwrite
-
-或使用 ``--fallback-boundary-jsonl`` 临时指定已有 boundary JSONL（例如主 corpus）。
-
-示例：
-  PYTHONPATH=src python scripts/e2/run_e2_scale_revalidate.py
-  PYTHONPATH=src python scripts/e2/run_e2_scale_revalidate.py \\
-    --fallback-boundary-jsonl outputs/e2/boundary_labels/boundary_labels.jsonl
-"""
 
 from __future__ import annotations
 

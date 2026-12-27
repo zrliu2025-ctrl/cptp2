@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""
-E2 批量边界标注：读取 segmented trajectory JSONL，逐步 lookahead，写出 ``boundary_labels.jsonl``。
-
-示例：
-  PYTHONPATH=src python scripts/e2/run_e2_boundary_labeling.py \\
-    --config configs/e2/e2_labeling.json \\
-    --max-samples 2 --max-steps-per-sample 2 --top-k 3 --overwrite
-
-断点续跑与跳过错误：
-  PYTHONPATH=src python scripts/e2/run_e2_boundary_labeling.py \\
-    --config configs/e2/e2_labeling.json --resume --skip-errors
-"""
 
 from __future__ import annotations
 
@@ -56,7 +44,6 @@ def _read_lock_payload(lock_path: Path) -> dict[str, Any] | None:
 
 
 def _pid_is_alive(pid: int) -> bool:
-    """判断 pid 是否可能仍为活动进程（用于陈旧锁恢复）。"""
     if pid <= 0:
         return False
     if sys.platform == "win32":
@@ -89,10 +76,6 @@ def _pid_is_alive(pid: int) -> bool:
 
 
 def _acquire_boundary_labeling_lock(out_dir: Path, out_jsonl: Path) -> tuple[Path, str] | None:
-    """
-    在输出目录创建单实例锁。成功返回 ``(lock_path, status)``，
-    ``status`` 为 ``created`` 或 ``replaced_stale``；若已有存活实例则打印错误并返回 ``None``。
-    """
     out_dir = out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     lock_path = out_dir / LOCK_FILENAME
@@ -167,7 +150,6 @@ def _acquire_boundary_labeling_lock(out_dir: Path, out_jsonl: Path) -> tuple[Pat
 
 
 def _release_boundary_labeling_lock(lock_path: Path) -> None:
-    """删除锁文件；仅当内容与当前进程 pid 一致时才删除，避免误删他进程锁。"""
     my_pid = os.getpid()
     try:
         if not lock_path.is_file():
@@ -215,7 +197,6 @@ def _distinct_sort_key(kv: tuple[str, int]) -> tuple[int, str]:
 
 
 def load_done_keys_from_boundary_jsonl(path: Path) -> set[tuple[str, int]]:
-    """从已有 boundary_labels.jsonl 读取已完成的 (sample_id, step_index)。"""
     done: set[tuple[str, int]] = set()
     if not path.is_file():
         return done
@@ -242,7 +223,6 @@ def load_done_keys_from_boundary_jsonl(path: Path) -> set[tuple[str, int]]:
 
 
 def _ensure_output_jsonl_created(out_path: Path, *, overwrite: bool) -> None:
-    """创建父目录并生成空输出文件（overwrite 时截断）。"""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     mode = "w" if overwrite else "a"
     with out_path.open(mode, encoding="utf-8"):
@@ -262,10 +242,6 @@ def _write_jsonl_line_and_flush(
     *,
     lines_written_session: int,
 ) -> int:
-    """
-    a) 序列化一行 JSONL → b) 写入 → c) flush → d) 每 FSYNC_EVERY_N_LINES 条 fsync。
-    返回本进程累计已写入条数（调用方用于计数）。
-    """
     line = json.dumps(obj, ensure_ascii=False) + "\n"
     f.write(line)
     f.flush()
@@ -281,7 +257,6 @@ def _flush_fsync_file(f: TextIO) -> None:
 
 
 def print_boundary_labeling_quality_report(records: list[BoundaryLabelRecord]) -> None:
-    """写出后打印：条数、标签分布、filtered=0、distinct 分布、过滤回退次数。"""
     n = len(records)
     bd: Counter[str] = Counter()
     fd: Counter[str] = Counter()
@@ -453,7 +428,6 @@ def main() -> int:
 
     seg_path = _resolve(_ROOT, seg)
 
-    # ---- 输出策略：overwrite / resume / 新建 ----
     done_keys: set[tuple[str, int]] = set()
     open_mode: str
     if args.overwrite:

@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""
-读取主轨迹 JSONL，按行切分 reasoning steps，写出带 ``parsed_steps`` 的 JSONL。
-
-示例：
-  python scripts/e1/run_step_segmentation.py --in outputs/main_trajectories/main_test.jsonl
-  python scripts/e1/run_step_segmentation.py --in outputs/main_trajectories/train.jsonl --out outputs/segmented_trajectories/train_seg.jsonl
-"""
 
 from __future__ import annotations
 

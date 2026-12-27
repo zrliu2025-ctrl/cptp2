@@ -1,13 +1,3 @@
-"""
-模块入口：在仓库根目录执行（需将 src 加入模块搜索路径）：
-
-    PYTHONPATH=src python -m cptp_e1
-
-或先 ``pip install -e .``（建议在虚拟环境中）再 ``python -m cptp_e1``。
-
-.. deprecated::
-    占位流程，**不用于真实 E1 实验**。请使用 ``docs/script_entry_guide.md`` 中的 main 入口。
-"""
 from __future__ import annotations
 
 import argparse

@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""
-E2 特征消融：在固定 boundary_labels 真值上重建 probe_dataset（含熵/概率特征），
-对 2 个 task × 4 组特征分别训练 probe、跑离线 trigger，并汇总最优组合与相对 char_len baseline。
-
-前置：``configs/e2/e2_probe.json`` 中 ``probe_dataset.boundary_jsonl`` 指向当前标注。
-
-示例：
-  PYTHONPATH=src .venv/bin/python scripts/e2/run_e2_probe_feat_ablation.py
-"""
 
 from __future__ import annotations
 
@@ -95,7 +86,6 @@ def main() -> int:
             rates["beats_char_fate"] = rates["probe_fate"] > rates["char_fate"]
             summary_all["runs"][task][preset] = rates
 
-    # 按 task 选 probe 策略下最优 preset（以 highest_probe_score 的 hit rate 为准）
     best_by_task: dict[str, dict[str, Any]] = {}
     for task in tasks:
         runs = summary_all["runs"][task]
@@ -150,7 +140,6 @@ def main() -> int:
             f"fate_critical={bb['char_len_baseline_fate']:.4f}",
             file=sys.stderr,
         )
-        # 全局是否超过 char：在该 task 下任一 preset 的 probe 是否严格大于 char
         any_b = any(summary_all["runs"][task][p]["beats_char_boundary"] for p in FEATURE_PRESET_ORDER)
         any_f = any(summary_all["runs"][task][p]["beats_char_fate"] for p in FEATURE_PRESET_ORDER)
         print(

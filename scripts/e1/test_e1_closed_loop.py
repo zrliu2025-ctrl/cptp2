@@ -1,41 +1,4 @@
 #!/usr/bin/env python3
-"""
-E1 小闭环冒烟测试（10 题）：验证 pipeline 是否能跑到底、产物是否完整、关键环节是否健康。
-
-顺序（每题）：
-1) 生成主轨迹（main trajectory）
-2) 切分 steps
-3) 选该题主轨迹前 3–5 个「可用 step」生成 candidate steps
-4) 从 candidate step rollout 到最终答案
-5) 做 bifurcation label
-
-冒烟阶段关注：
-- 无大量报错
-- 无大量空 candidate
-- 无大量答案提取失败（rollout final_answer_normalized 为空）
-- 至少有少数 step 出现 bifurcation（distinct_answer_set >= 2）
-
-示例：
-cd e1_cptp
-PYTHONPATH=src python scripts/e1/test_e1_closed_loop.py --samples 10 --top-k 3 --steps-per-sample 3 --seed 0
-参数解释：
-    samples/num/n:测试题数（主轨迹生成条数）
-    top-k:candidate条数
-    steps-per-sample:每题只测试主轨迹前多少个可用 step
-    seed:固定 Python 随机种子（注意：不保证模型服务端可复现）
-    out-dir:保存中间产物的目录；默认 outputs/closed_loop_smoke/<utc_timestamp>
-    split:数据集
-    question-key:题干字段
-    data:数据集路径
-    model-id:模型ID
-    models-json:模型配置文件
-    main-max-tokens:主轨迹最大token数
-    segment-mode:切分模式
-    max-tokens-per-step:单步最大token数
-    steps-per-sample:每题只测试主轨迹前多少个可用 step
-    top-k:candidate条数
-    rollout-max-tokens:rollout最大token数
-"""
 
 from __future__ import annotations
 
@@ -77,25 +40,18 @@ def _is_usable_step(step: dict) -> bool:
     t = str(step.get("step_text", "")).strip()
     if not t:
         return False
-    # 通常最后一步是 #### 答案行，不应作为可替换 reasoning step
     if t.startswith("####"):
         return False
     return True
 
 def _pick_uniform_positions(n: int, k: int) -> list[int]:
-    """
-    从 [0, n-1] 中选 k 个尽量均匀分布的位置（确定性，无随机）。
-    返回升序、去重后的索引列表。
-    """
     if n <= 0 or k <= 0:
         return []
     if k >= n:
         return list(range(n))
     if k == 1:
         return [n // 2]
-    # 端点包含的均匀取点：round(i*(n-1)/(k-1))
     pos = [int(round(i * (n - 1) / (k - 1))) for i in range(k)]
-    # 去重并保持顺序
     out: list[int] = []
     seen: set[int] = set()
     for p in pos:
@@ -113,13 +69,6 @@ def _select_step_indices(
     scan_segments: int,
     scan_per_segment: int,
 ) -> list[int]:
-    """
-    4 种策略：
-    1) first_n: 前 n 个 usable step
-    2) all: 全程（全部 usable step）
-    3) uniform: 在 usable steps 上均匀抽样 k 个（确定性）
-    4) scan: 分段扫描（把 usable steps 按位置分为若干段，每段取若干个均匀点）
-    """
     u = list(usable_step_indices)
     if not u:
         return []
@@ -144,7 +93,6 @@ def _select_step_indices(
             seg = u[start:end]
             picks = _pick_uniform_positions(len(seg), per)
             out.extend(seg[i] for i in picks)
-        # 全局去重 + 排序（保持 step 顺序）
         return sorted(set(out), key=lambda x: x)
     raise ValueError(f"未知 step 选择策略: {strategy}")
 
@@ -159,7 +107,6 @@ def main() -> int:
         help="保存中间产物的目录；默认 outputs/closed_loop_smoke/<utc_timestamp>",
     )
 
-    # 数据集
     ap.add_argument(
         "--split",
         choices=("train", "test"),
@@ -172,7 +119,6 @@ def main() -> int:
         default="gsm8k",
         help="数据集：gsm8k / math500 / ceval_dev（随附 ceval_dev.json）",
     )
-    # 测试题数（主轨迹生成条数）
     ap.add_argument("--samples", type=int, default=10, help="测试题数（主轨迹生成条数，建议 10）")
     ap.add_argument(
         "--samples-from-end",
@@ -186,16 +132,13 @@ def main() -> int:
         default=None,
         help="兼容旧参数：等价于 --samples（若同时给出，以 --samples 为准）",
     )
-    # 题干字段
     ap.add_argument("--question-key", choices=("question", "question_zh"), default="question_zh")
-    # 数据集路径
     ap.add_argument(
         "--data",
         type=Path,
         default=None,
         help="数据文件路径；默认按 --dataset-name：gsm8k→GSM8K_zh.json，math500→MATH-500.jsonl，ceval_dev→ceval_dev.json",
     )
-    # 模型ID
     ap.add_argument("--model-id", type=int, default=3)
     ap.add_argument(
         "--max-chat-retries",
@@ -204,14 +147,10 @@ def main() -> int:
         help="Chat HTTP 可恢复错误时的最大重试次数（共 1+该值 次尝试）；"
         "不传则使用环境变量 CPTP_HTTP_MAX_RETRIES（默认 8）",
     )
-    # 模型配置文件
     ap.add_argument("--models-json", type=Path, default=None)
-    # 主轨迹最大token数
     ap.add_argument("--main-max-tokens", type=int, default=2048)
 
-    # 切分模式
     ap.add_argument("--segment-mode", choices=("newline", "newline_plus_sentence_split"), default="newline")
-    # 单步最大token数
     ap.add_argument("--max-tokens-per-step", type=int, default=50)
 
     ap.add_argument(
@@ -228,9 +167,7 @@ def main() -> int:
     )
     ap.add_argument("--scan-segments", type=int, default=3, help="scan 策略：分成多少段（默认 3：early/mid/late）")
     ap.add_argument("--scan-per-segment", type=int, default=1, help="scan 策略：每段抽多少个 step（默认 1）")
-    # candidate条数
     ap.add_argument("--top-k", type=int, default=3, help="candidate 条数")
-    # rollout最大token数
     ap.add_argument("--rollout-max-tokens", type=int, default=2048)
     args = ap.parse_args()
 
@@ -273,7 +210,6 @@ def main() -> int:
         print("无样本，退出。", file=sys.stderr)
         return 1
 
-    # 初始化模型服务（连接超时/拒连/429/502/503/504 等会自动退避重试）
     _ms_kw: dict = {"config_path": args.models_json, "model_id": args.model_id}
     if args.max_chat_retries is not None:
         _ms_kw["http_max_retries"] = max(0, int(args.max_chat_retries))
@@ -298,7 +234,6 @@ def main() -> int:
         steps = sr.get("parsed_steps") or []
         print(f"- seg[{i:02d}] sample_id={sr.get('sample_id')} steps={len(steps)}")
 
-    # 落盘：main / segmented（JSONL）
     main_jsonl = out_dir / "main_trajectories.jsonl"
     seg_jsonl = out_dir / "segmented_trajectories.jsonl"
     with main_jsonl.open("w", encoding="utf-8") as f:
@@ -310,7 +245,6 @@ def main() -> int:
     print(f"\n[写出] {main_jsonl}")
     print(f"[写出] {seg_jsonl}")
 
-    # 统计关注点
     n_steps_tested = 0
     n_empty_candidates = 0
     n_rollout_answers_empty = 0
@@ -416,7 +350,6 @@ def main() -> int:
                 )
                 froll.write(json.dumps(bundle, ensure_ascii=False) + "\n")
 
-                # 同时保存单步 JSON（便于定位）
                 step_dir = out_dir / "rollouts" / sid
                 step_dir.mkdir(parents=True, exist_ok=True)
                 (step_dir / f"step_{si:04d}.json").write_text(
@@ -454,4 +387,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

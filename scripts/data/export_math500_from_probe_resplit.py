@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""
-从某次 run 的 ``probe_dataset_resplit.jsonl`` 中的 ``split`` 字段，
-将 MATH-500 原题写入 ``src/shared/data/train/math500.jsonl`` 与 ``test/math500.jsonl``，
-使预切分与 **probe 的 GroupShuffleSplit 训练/测试折** 完全一致。
-
-默认对齐 ``outputs/pipeline_runs/20260407T150006Z/e2/probe_train/probe_dataset_resplit.jsonl``。
-
-用法（仓库根）::
-
-  python scripts/data/export_math500_from_probe_resplit.py
-  python scripts/data/export_math500_from_probe_resplit.py --resplit path/to/probe_dataset_resplit.jsonl
-"""
 
 from __future__ import annotations
 

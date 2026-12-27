@@ -1,5 +1,3 @@
-"""生成：主推理轨迹等。"""
-
 from e1.generation.main_trajectory import (
     build_main_trajectory_prompt,
     generate_main_trajectory_record,

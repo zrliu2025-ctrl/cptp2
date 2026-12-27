@@ -9,10 +9,8 @@ import requests
 
 from shared.model.http_retry_context import CHAT_HTTP_RETRY_LOG_EXTRA
 
-# 默认模型
 _DEFAULT_MODEL = "gpt-oss-20b-mxfp4"
 
-# 环境变量可覆盖：与 E2 原 ``--max-chat-retries`` 语义一致（共 1 + max_retries 次 HTTP 尝试）
 _ENV_MAX_RETRIES = "CPTP_HTTP_MAX_RETRIES"
 _ENV_RETRY_BASE = "CPTP_HTTP_RETRY_BASE_S"
 _ENV_RETRY_CAP = "CPTP_HTTP_RETRY_MAX_WAIT_S"
@@ -41,7 +39,6 @@ def _env_float(name: str, default: float) -> float:
     except ValueError:
         return default
 
-# 加载模型配置
 def load_models_json(config_path: str | Path) -> dict[int, dict]:
     path = Path(config_path)
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -64,10 +61,7 @@ def load_models_json(config_path: str | Path) -> dict[int, dict]:
         }
     return out
 
-# 模型服务
 class ModelService:
-    """OpenAI 兼容 Chat Completions HTTP 客户端。"""
-
     def __init__(
         self,
         config_path: str | Path | None = None,
@@ -83,7 +77,6 @@ class ModelService:
         self._models = load_models_json(self._config_path)
         self.model_id = model_id
         self._apply_model_id(model_id)
-        # 与 prefix 类方法配合：上一条 user 内容，表示「在什么问题下」续写 assistant 的 prefix
         self.user_prompt_for_prefix: str | None = None
         self._http_max_retries = (
             int(http_max_retries)
@@ -101,7 +94,6 @@ class ModelService:
             else _env_float(_ENV_RETRY_CAP, _DEFAULT_HTTP_RETRY_MAX_WAIT_S)
         )
 
-    # 应用模型ID
     def _apply_model_id(self, model_id: int) -> None:
         if model_id not in self._models:
             keys = sorted(self._models.keys())
@@ -112,9 +104,7 @@ class ModelService:
         self.url = info["url"].rstrip("/")
         self.model = info.get("model") or _DEFAULT_MODEL
 
-    # 切换模型
     def use(self, model_id: int) -> "ModelService":
-        """切换到另一个编号，例如 service.use(2)。"""
         self.model_id = model_id
         self._apply_model_id(model_id)
         return self
@@ -138,7 +128,7 @@ class ModelService:
         stop: str | list[str] | None = None,
         top_p: float | None = None,
     ) -> dict:
-        # llama.cpp / Qwen3.5：关闭 thinking 后 content 才有正文，且 assistant 预填与 enable_thinking 不兼容
+        # disable thinking mode for Qwen3.5 / llama.cpp
         body: dict = {
             "model": self.model,
             "messages": messages,
@@ -202,7 +192,6 @@ class ModelService:
 
     @staticmethod
     def _extract_choice_logprob_sum(choice: dict[str, Any]) -> float | None:
-        """若响应含 OpenAI 风格 ``logprobs.content[].logprob``，返回对数概率之和。"""
         if not isinstance(choice, dict):
             return None
         lp = choice.get("logprobs")
@@ -236,7 +225,6 @@ class ModelService:
             out.append(text)
         return out
 
-    # 获取完成
     def get_completion(self, prompt: str, max_tokens: int = 512) -> str:
         data = self._post_chat(
             [{"role": "user", "content": prompt}],
@@ -256,7 +244,6 @@ class ModelService:
         temperature: float | None = None,
         top_p: float | None = None,
     ) -> str:
-        """从整段 user prompt 生成完整助手回复；greedy 时 temperature=0。"""
         if temperature is not None:
             temp = float(temperature)
         else:
@@ -281,11 +268,6 @@ class ModelService:
         stop: str | list[str] | None = None,
         n: int = 1,
     ) -> tuple[str, dict[str, Any]]:
-        """
-        通用 chat 完成；返回 (首条 choice 文本, 元信息 dict)。
-
-        ``元信息`` 至少包含 ``usage``（若服务端返回 OpenAI 风格 ``usage`` 字段），否则为近似空 dict。
-        """
         data = self._post_chat(
             messages,
             temperature=float(temperature),
@@ -310,10 +292,6 @@ class ModelService:
         top_p: float | None = None,
         stop: str | list[str] | None = None,
     ) -> str:
-        """在已有 assistant 片段 prefix 后续写。请先设置 user_prompt_for_prefix 为对应用户问题。
-
-        ``greedy=True`` 时固定为 0 温度。``greedy=False`` 时若传入 ``temperature`` 则优先使用（供 E2 等提高答案分歧）。
-        """
         messages = self._messages_for_assistant_prefix(prefix)
         if greedy:
             temp = 0.0
@@ -339,7 +317,6 @@ class ModelService:
         stop_on_newline: bool = True,
         max_tokens: int = 256,
     ) -> list[dict[str, Any]]:
-        """从 assistant 前缀生成多条「当前步」续写候选；含 ``generation_score``（若服务端返回 logprobs）。"""
         if top_k < 1:
             return []
         messages = self._messages_for_assistant_prefix(prefix)
@@ -404,9 +381,6 @@ class ModelService:
         stop_on_newline: bool = True,
         max_tokens: int = 256,
     ) -> list[str]:
-        """从 assistant 前缀生成多条「下一步」候选；stop_on_newline 时在首个换行处截断。
-        top_k>1 时使用较高 temperature；若服务端不支持 n>1，则退化为多次独立请求。
-        """
         rows = self.generate_step_candidates_with_scores(
             prefix, top_k=top_k, stop_on_newline=stop_on_newline, max_tokens=max_tokens
         )

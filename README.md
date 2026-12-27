@@ -1,52 +1,52 @@
-# 面向模型互联网的步骤级分叉分析与跨节点预算协作评估（CPTP2）
+# 面向模型互联网的步骤级分叉协作触发方法（CPTP2）
 
-本仓库提供《通信学报》投稿论文 **《面向模型互联网的步骤级分叉分析与跨节点预算协作评估》**（*Step-Level Bifurcation Analysis and Cross-Node Budget-Constrained Collaborative Evaluation in the AI-Model Network*）的完整可审计代码、离线单元测试、冻结逻辑回归探针模型与汇总核验数据。
+本仓库为《通信学报》论文 **《面向模型互联网的步骤级分叉协作触发方法》**（*Step-Level Bifurcation-Aware Collaboration Triggering in the AI-Model Network*）的配套代码、离线单元测试、冻结逻辑回归预测器与汇总核验数据。
 
----
+## 一、论文术语与代码标识对照
 
-## 一、论文术语与代码标识对照表
-
-为方便审阅者直接对照论文表格与源码实现，下表列出论文策略名与代码标识的精确对应关系：
-
-| 论文策略 / 概念 | 代码标识 / 路径 | 说明 |
+| 论文策略 / 模块 | 代码标识 / 路径 | 说明 |
 |---|---|---|
-| `Solo` | `solo` | 边缘主模型 `M`（Qwen3.5-9B）本地贪婪起草基准 |
-| `Bifur-Risk`（单分叉头） | `risk_budget` | 仅按答案分叉头 $p^{\mathrm{B}}$ 排序选步（等调用配额） |
-| `Risk-Util`（本文工作规则） | `utility_aware_budget` | 预设融合规则 $S_{i,t} = p^{\mathrm{B}}_{i,t}(p^{\mathrm{G}}_{i,t} - p^{\mathrm{D}}_{i,t})$（`lambda_damage = 1.0`） |
-| `Char-Entropy` | `entropy_budget` | 步骤文本字符香农熵基线（等调用配额） |
-| `GlimpRouter-Entropy†` | `literature_baselines` | 步首词元概率熵后置改编基线（需白盒概率接口） |
-| `Risk-Guarded†` | `risk_guarded_budget` | 分叉触发后叠加远端复核确认（非等调用） |
-| `Full†` | `full_collab` | 全题多轮参照（32 轮 / 4 096 词元上限） |
-| 15 维零额外前向步骤特征 | `src/v2/features.py` | 仅读取题面、前缀与当前步文本及位置，零 rollout 泄漏 |
-| MATH-500 数学等价判分器 | `src/v2/math500_equivalence.py` | 规范化分数、LaTeX 与符号表达式等价判定 |
+| `Solo` | `solo` | 本地节点 `Q9`（Qwen3.5-9B）贪婪独立推理基准 |
+| `Random` | `random_budget` | 等调用配额下随机选样本及介入步（10 组随机种子 `0..9`） |
+| `Fixed First / Fixed Middle` | `fixed_first_budget` / `fixed_middle_budget` | 与 `Random` 种子 `0` 同任务集，固定步序 `0` 或 `T // 2` |
+| `Char-Entropy` | `entropy_budget` | 按当前步字符香农熵（自然对数）两级排序 |
+| `Bifur-Risk` | `risk_budget` | 仅按分叉预测器 $p^B$ 两级排序（等调用配额） |
+| `Risk-Util`（本文方法） | `utility_aware_budget` | 按融合评分 $S_{i,t} = p^B_{i,t}(p^G_{i,t} - \lambda p^D_{i,t})$（$\lambda = 1.0$）两级排序 |
+| `GlimpRouter-Entropy†` | `audit/evidence/glimprouter_*.json` | 步首词表分布熵参照基线（仓库仅只读收录两测试集汇总结果，不含独立适配脚本） |
+| `Risk-Guarded†` | `risk_guarded_budget` | 复用 `Bifur-Risk` 触发位置，有效修订后追加远端保守复核（精确匹配 `ACCEPT_REVISED`） |
+| `Full†` | `full_collab` | 全任务多轮逐步协作（上限 32 轮 / 4096 词元检查阈值） |
+| 15 维轻量步骤特征 | `src/v2/features.py` | 仅依赖题面、前序推导、当前步文本与步序位置（按 `FEATURE_NAMES` 顺序） |
+| MATH-500 等价判分 | `src/v2/math500_equivalence.py` | LaTeX / 分数 / 根式与精确有理数等价判定 |
 
----
-
-## 二、仓库核心目录结构
+## 二、目录结构
 
 ```text
 .
-├── audit/                           # 免 GPU 离线审计包（供老师/审稿人 1 分钟复核）
-│   ├── verify_paper_results.py      # 一键运行全套单元测试 + 模型权重/截距 + 论文主表核验
-│   ├── models/                      # 论文冻结的 3 份 .joblib 探针模型（B / F / G+D）及 metrics.json
-│   └── evidence/                    # E2 300 步汇总、paper_synthesis、GlimpRouter、留出集与 SHA-256 清单
+├── audit/
+│   ├── verify_paper_results.py      # 离线核验脚本（单测、冻结模型、汇总表与 16 项 Holm 检验）
+│   ├── models/                      # 冻结探针模型（boundary / fate / utility .joblib）及 metrics.json
+│   └── evidence/                    # E2 汇总、E3 主表与 16 项 Holm 表、GlimpRouter 摘要、补充留出集与 SHA-256 清单
 ├── src/
-│   ├── v2/                          # 论文核心特征提取（15 维）与 MATH-500 判分模块
-│   ├── e3/                          # 预算协作执行引擎、协作调用、提示词与策略实现
-│   └── shared/                      # 数据读取、模型接口（models.example.json）、切步与规范化
-├── scripts/v2/                      # 论文 E1 → E2 → 探针训练 → E3 正式集全流程 CLI 脚本
-├── configs/e3/                      # GSM8K / MATH-500 评测配置文件
+│   ├── v2/                          # 15 维轻量特征提取与 MATH-500 判分
+│   ├── e1/                          # 主轨迹生成、分叉标注与 E1 统计
+│   ├── e2/                          # 候选替换、边界标注与探针工具
+│   ├── e3/                          # 触发协作执行引擎、提示词、策略与指标统计
+│   └── shared/                      # 数据加载、OpenAI 兼容模型客户端、分步与答案规范化
+├── scripts/
+│   ├── v2/                          # 数据快照、开发集标注、探针训练与 E3 预算评测脚本
+│   ├── e1/                          # E1 分步与统计脚本
+│   ├── e2/                          # E2 标注与离线分析脚本
+│   └── e3/                          # E3 运行入口脚本
+├── configs/                         # 实验配置文件
 ├── tests/
-│   ├── v2/                          # 特征防泄漏、E2 抽样、复核守卫与 MATH-500 等价性单元测试
-│   └── e3/                          # E3 离线流程、配对统计与缓存隔离单元测试
-└── docs/                            # 协议说明、实验设计文档与历史基线校验
+│   ├── v2/                          # 特征防泄漏、E2 抽样、复核守卫与 MATH-500 判分测试
+│   └── e3/                          # E3 离线流程与协议测试
+└── docs/                            # 实验协议与脚本说明文档
 ```
 
----
+## 三、环境配置
 
-## 三、环境准备
-
-需要 **Python >= 3.10**（离线审计与单元测试仅需 CPU，无需 GPU）：
+需要 Python >= 3.10。离线测试与核验仅需 CPU；`audit/models/*.joblib` 由 `scikit-learn 1.8.0` 序列化，加载冻结模型时请使用 `scikit-learn>=1.8.0`：
 
 ```bash
 python3 -m venv .venv
@@ -55,89 +55,135 @@ pip install -r requirements.txt
 pip install -e .
 ```
 
-依赖包：`pyyaml`、`numpy`、`requests`、`matplotlib`、`scikit-learn`、`joblib`。
+## 四、离线测试与核验范围（无需 GPU）
 
----
+运行全部 19 项离线单元测试（建议使用 `pytest`，因 `tests/v2` 中包含 6 个无参函数式用例，`unittest discover` 不会自动发现它们）：
 
-## 四、免 GPU 离线一键审计（推荐审阅第一步，约 2 秒）
+```bash
+PYTHONPATH=src pytest tests/v2 tests/e3
+```
 
-无需任何 GPU 或外部模型服务，直接验证代码防泄漏测试、冻结 `.joblib` 探针权重/截距与论文表 3、表 6、表 7、表 8、表 9、表 10、表 12 的数据一致性：
+运行离线核验脚本（支持 `python -O`，不使用可被优化模式跳过的 `assert`）：
 
 ```bash
 PYTHONPATH=src python audit/verify_paper_results.py
 ```
 
-该脚本自动依次执行 4 项硬核验：
-1. **全套离线单元测试**：运行 `tests/v2/`（特征有限性与零 rollout 泄漏、E2 确定性分层抽样、复核守卫逻辑、MATH-500 数学等价判分）与 `tests/e3/test_e3_offline.py`（10 项 E3 离线协议测试）。
-2. **冻结模型与特征核验**：加载 `audit/models/*.joblib`，核对 15 维特征顺序与 `src/v2/features.py` 一致、核对四类逻辑回归头截距（`B = -0.7620`、`F = -0.6311`、`G = -0.4975`、`D = -0.8218`）与验证集零重叠切分（400/100 题）及 AUROC（`0.8421 / 0.7182 / 0.6255 / 0.5207`），并执行 `Risk-Util` 前向评分自检。
-3. **E2 双向翻转算术一致性核验**：核对验证集 300 步（900 试次）真实计数（`修复 28 次 / 损伤 11 次 / 净修正 +17 次 / 均值 +0.0189`，满足 `11 <= 5 × 3`）及全开发集 1 498 步（4 494 试次）总计（`131 修 / 68 损`）。
-4. **E3 正式测试集与留出集主表核验**：核对 GSM8K（1 319 题）、MATH-500（500 题）、GlimpRouter-Entropy 基线与 300 题同域留出集的准确率、修损翻转与增量词元。
+脚本按论文物理表序（T1–T11：依次为数据集划分、模型配置、15 维特征、对比策略、E1 分叉分布、四类预测器验证、特征消融、E2 抽样效用、E3 准确率与修损、E3 词元开销、典型案例）的覆盖边界说明如下：
+- **已自动核验**：`tests/v2` 与 `tests/e3` 全部 19 项单元测试；15 维特征名及顺序、4 个逻辑回归探针截距与验证集 AUROC/AP、训练/验证零重叠及 `utility_probe.joblib` 内嵌 `boundary_pipeline` 一致性（对应 T3、T6）；E2 开发集 1498 步（4494 试次）及验证集 300 步（900 试次）总计数（对应 T8 全体行）；E3 在 GSM8K（1319 题）与 MATH-500（500 题）全部 10 类策略的准确率、修/损/净与总增量词元（对应 T9、T10 总增量及 `GlimpRouter-Entropy†` 跨节点词元）；16 项全局 Holm 检验族（`audit/evidence/paper_readiness/tables/paired_tests_holm16.csv`，原 14 项历史表 `paired_tests_holm.csv` 保留不动）；以及 `audit/evidence/gsm8k_heldout_summaries/` 中的 300 题同域补充留出集（未编入论文正文主表）。
+- **未纳入脚本自动核验**：不直接读取 Word 稿件；不联网校验 `source_sha256.json` 对应的服务器原始文件；不含 E1 500 题分叉明细（T5）、5 维/13 维特征消融逐步分数（T7）、T8 按分叉分组子行、2%/5%/8% 配额回放点与 T11 案例全题排名。
 
-也可单独运行单元测试：
+## 五、端到端在线复现流程（需 OpenAI 兼容推理服务）
 
-```bash
-PYTHONPATH=src python -m unittest discover -s tests/v2 -v
-PYTHONPATH=src python -m unittest discover -s tests/e3 -v
-```
+### 第 0 步：配置模型节点
 
----
+参照 `src/shared/model/models.example.json` 配置 `src/shared/model/models.json`：
+- 模型编号 `3`：本地主模型节点 `Q9`（`Qwen3.5-9B`，`max_tokens=2048`，请求固定关闭思考模式）
+- 模型编号 `6`：远端强模型节点 `Q27`（`Qwen3.5-27B`，E2 协作上限 `384`，E3 协作上限 `512`，复核上限 `256`）
 
-## 五、完整端到端在线复现流程（需 OpenAI 兼容推理服务）
+### 第 1 步：生成按题切分的冻结数据快照
 
-若需从零重跑全部推理实验（E1 → E2 → 探针训练 → E3），请按以下步骤执行：
-
-### 第 0 步：配置边缘主模型与远端协作模型接口
-
-参考 `src/shared/model/models.example.json` 配置 `src/shared/model/models.json`，分别填入 OpenAI 兼容 `/v1/chat/completions` 接口：
-- 模型编号 `3`：边缘主模型 `M`（论文使用 `Qwen3.5-9B`，`max_tokens=2048`）
-- 模型编号 `6`：远端协作模型 `C`（论文使用 `Qwen3.5-27B`，E2 建议上限 `384`，E3 建议上限 `512`）
-
-### 第 1 步：构造按题切分的冻结数据快照
+输入须为包含官方 `train`（7473 题）与 `test`（1319 题）的完整 JSON 数组 `src/shared/data/GSM8K_zh.json` 与 `src/shared/data/MATH-500.jsonl`。按冻结协议先以 `--seed 0` 切分 `1500` 训练池与 `300` 验证池（后续第 2 步再从两池分别取前 `400` / `100` 题，以保持验证集起始下标与冻结实验一致）：
 
 ```bash
-PYTHONPATH=src python scripts/v2/build_data_snapshots.py   --gsm8k src/shared/data/train/gsm8k.jsonl   --math500 src/shared/data/MATH-500.jsonl   --out-dir outputs/v2/data/run_repro   --train-n 400 --validation-n 100 --seed 42
+PYTHONPATH=src python scripts/v2/build_data_snapshots.py \
+  --gsm8k src/shared/data/GSM8K_zh.json \
+  --math500 src/shared/data/MATH-500.jsonl \
+  --out-dir outputs/v2/data/run_repro \
+  --train-n 1500 --validation-n 300 --seed 0
 ```
 
-### 第 2 步：开发集离线 E1 步骤替换分叉测量
+### 第 2 步：开发集离线步骤分叉标注（$K=5$）与正确性分叉头 $p^F$ 训练
+
+`run_scheme_b_pilot.py` 会依次生成冻结 Solo 轨迹、过滤答案步、调用 `run_e2_boundary_labeling.py` 完成候选替换标注（`--top-k 5`），并直接将正确性分叉头 $p^F$（`fate_critical_label`）训练输出至 `outputs/v2/dev_repro/e2/independent_probe/`。注意该脚本内部子进程调用仓库根目录 `.venv/bin/python`（POSIX 虚拟环境路径）：
 
 ```bash
-PYTHONPATH=src python scripts/v2/run_scheme_b_pilot.py   --data-root outputs/v2/data/run_repro   --run-dir outputs/v2/dev_repro   --train-n 400 --validation-n 100 --model-id 3
+PYTHONPATH=src python scripts/v2/run_scheme_b_pilot.py \
+  --data-root outputs/v2/data/run_repro \
+  --run-dir outputs/v2/dev_repro \
+  --train-n 400 --validation-n 100 --model-id 3 --top-k 5
 ```
 
-### 第 3 步：开发集离线 E2 留步重复咨询双向效用测量（$R=3$）
+### 第 3 步：开发集单步协作双向效用标注（每题至多 3 步，$R=3$）
+
+以 `outputs/v2/dev_repro` 为根目录，读取前步生成的 `pilot_dataset.jsonl`、`solo/eligible_trajectories.jsonl` 与 `e2/boundary_labels.jsonl`：
 
 ```bash
-PYTHONPATH=src python scripts/v2/generate_intervention_utility.py   --dataset outputs/v2/data/run_repro/gsm8k_dev.jsonl   --trajectories outputs/v2/dev_repro/e1/eligible_trajectories.jsonl   --boundary-labels outputs/v2/dev_repro/e2/boundary_labels.jsonl   --out-dir outputs/v2/dev_repro/e2/intervention_utility   --main-model 3 --collaborator-model 6 --repetitions 3
+PYTHONPATH=src python scripts/v2/generate_intervention_utility.py \
+  --dataset outputs/v2/dev_repro/pilot_dataset.jsonl \
+  --trajectories outputs/v2/dev_repro/solo/eligible_trajectories.jsonl \
+  --boundary-labels outputs/v2/dev_repro/e2/boundary_labels.jsonl \
+  --out-dir outputs/v2/dev_repro/e2/intervention_utility \
+  --main-model 3 --collaborator-model 6 \
+  --max-steps-per-sample 3 --repetitions 3
 ```
 
-### 第 4 步：训练冻结四类轻量逻辑回归探针（B / F / G / D）
+### 第 4 步：训练答案分叉头 $p^B$ 与修复/损伤头 $p^G, p^D$
+
+正确性分叉头 $p^F$ 已在第 2 步完成训练；本步基于 `e2/probe_resplit.jsonl` 训练 $p^B$，并联合第 3 步效用标注打包生成 `utility_probe.joblib`：
 
 ```bash
-# 训练答案分叉头 B（以及可选离线分析用正确性分叉头 F）
-PYTHONPATH=src python scripts/v2/train_independent_probe.py   --labels outputs/v2/dev_repro/e2/boundary_labels.jsonl   --resplit outputs/v2/dev_repro/e2/resplit.json   --out-dir outputs/v2/dev_repro/e2/independent_boundary_probe   --task boundary_label --exclude-final-answer
+PYTHONPATH=src python scripts/v2/train_independent_probe.py \
+  --labels outputs/v2/dev_repro/e2/boundary_labels.jsonl \
+  --resplit outputs/v2/dev_repro/e2/probe_resplit.jsonl \
+  --out-dir outputs/v2/dev_repro/e2/independent_boundary_probe \
+  --task boundary_label --exclude-final-answer
 
-# 训练修复头 G 与损伤头 D，并打包生成冻结 utility_probe.joblib
-PYTHONPATH=src python scripts/v2/train_utility_probe.py   --utility-labels outputs/v2/dev_repro/e2/intervention_utility/utility_labels.jsonl   --boundary-probe outputs/v2/dev_repro/e2/independent_boundary_probe/probe.joblib   --out-dir outputs/v2/dev_repro/e2/utility_probe   --lambda-damage 1.0
+PYTHONPATH=src python scripts/v2/train_utility_probe.py \
+  --utility-labels outputs/v2/dev_repro/e2/intervention_utility/utility_labels.jsonl \
+  --boundary-probe outputs/v2/dev_repro/e2/independent_boundary_probe/probe.joblib \
+  --out-dir outputs/v2/dev_repro/e2/utility_probe \
+  --lambda-damage 1.0
 ```
 
-### 第 5 步：准备正式测试集冻结草稿并运行 E3 固定配额评测
+### 第 5 步：正式测试集准备与 E3 固定配额评测
+
+评测阶段可按需选择探针来源：
+- **从零重训路径**：将下方 `--probe` / `--utility-probe` 指向第 4 步产出的 `outputs/v2/dev_repro/e2/independent_boundary_probe/probe.joblib` 与 `outputs/v2/dev_repro/e2/utility_probe/utility_probe.joblib`；
+- **复用论文冻结探针路径**：直接使用仓库内置的 `audit/models/boundary_probe.joblib` 与 `audit/models/utility_probe.joblib`（下方示例采用此路径）。
+
+GSM8K 测试集（1319 题，10% 配额即 132 题）：
 
 ```bash
-# 5.1 GSM8K（1 319 题）冻结 Solo 草稿生成与切步
-PYTHONPATH=src python scripts/v2/prepare_final_test_trajectories.py   --dataset src/shared/data/train/gsm8k.jsonl   --run-dir outputs/v2/final_repro/gsm8k   --dataset-split test --model-id 3 --max-tokens 2048
+PYTHONPATH=src python scripts/v2/prepare_final_test_trajectories.py \
+  --dataset outputs/v2/data/run_repro/gsm8k_test.jsonl \
+  --run-dir outputs/v2/final_repro/gsm8k \
+  --dataset-split test --model-id 3 --max-tokens 2048
 
-# 5.2 GSM8K 固定 10% 配额 E3 全策略评测
-PYTHONPATH=src python scripts/v2/run_budgeted_e3.py   --dataset src/shared/data/train/gsm8k.jsonl   --trajectories outputs/v2/final_repro/gsm8k/eligible_trajectories.jsonl   --probe audit/models/boundary_probe.joblib   --utility-probe audit/models/utility_probe.joblib   --out-dir outputs/v2/final_repro/gsm8k/e3   --dataset-split test --budget-rate 0.10 --main-model 3 --collaborator-model 6
-
-# 5.3 MATH-500（500 题）冻结参数跨基准迁移评测
-PYTHONPATH=src python scripts/v2/prepare_math500_final_test.py   --dataset src/shared/data/MATH-500.jsonl   --run-dir outputs/v2/final_repro/math500   --dataset-split test --model-id 3 --max-tokens 2048
-
-PYTHONPATH=src python scripts/v2/run_math500_budgeted_e3.py   --dataset src/shared/data/MATH-500.jsonl   --trajectories outputs/v2/final_repro/math500/eligible_trajectories.jsonl   --probe audit/models/boundary_probe.joblib   --utility-probe audit/models/utility_probe.joblib   --out-dir outputs/v2/final_repro/math500/e3   --dataset-split test --budget-rate 0.10 --main-model 3 --collaborator-model 6
+PYTHONPATH=src python scripts/v2/run_budgeted_e3.py \
+  --dataset outputs/v2/final_repro/gsm8k/evaluation_dataset.jsonl \
+  --trajectories outputs/v2/final_repro/gsm8k/solo/eligible_trajectories.jsonl \
+  --probe audit/models/boundary_probe.joblib \
+  --utility-probe audit/models/utility_probe.joblib \
+  --out-dir outputs/v2/final_repro/gsm8k/e3 \
+  --role final_test --dataset-split test --budget-rate 0.10 \
+  --random-seeds 0,1,2,3,4,5,6,7,8,9 \
+  --main-model 3 --collaborator-model 6
 ```
 
----
+MATH-500 测试集（500 题，冻结参数零样本迁移，10% 配额即 50 题）：
 
-## 六、数据溯源与完整性说明
+```bash
+PYTHONPATH=src python scripts/v2/prepare_math500_final_test.py \
+  --dataset src/shared/data/MATH-500.jsonl \
+  --run-dir outputs/v2/final_repro/math500 \
+  --dataset-split test --model-id 3 --max-tokens 2048
 
-- `audit/evidence/source_sha256.json` 记录了实验室服务器上原始冻结模型、E2 逐题效用标注（`utility_labels.jsonl`）及 E3 各策略原始摘要文件的 SHA-256 校验值。
-- 为控制 Git 仓库体积并避免超大 JSONL 占用 LFS 配额，原始 287 MB 逐题文本日志（`outputs/v2/`）留存于实验室服务器，可随时按需提供抽查任意单题（如论文表 13 案例 `00380` 与 `00075`）的完整模型原始输出。
+PYTHONPATH=src python scripts/v2/run_math500_budgeted_e3.py \
+  --dataset outputs/v2/final_repro/math500/evaluation_dataset.jsonl \
+  --trajectories outputs/v2/final_repro/math500/solo/eligible_trajectories.jsonl \
+  --probe audit/models/boundary_probe.joblib \
+  --utility-probe audit/models/utility_probe.joblib \
+  --out-dir outputs/v2/final_repro/math500/e3 \
+  --role final_test --dataset-split test --budget-rate 0.10 \
+  --random-seeds 0,1,2,3,4,5,6,7,8,9 \
+  --main-model 3 --collaborator-model 6
+```
+
+说明：
+- 上述两个 E3 runner 涵盖除 `GlimpRouter-Entropy†` 外的其余 9 类策略。`Random` 在构造随机步时遍历 `set`，不同 Python 进程哈希随机化下仅固定 `--random-seeds` 可能改变同题步序分配。
+- `GlimpRouter-Entropy†` 的独立适配脚本未包含在本仓库 `scripts/` 中，仅只读收录了两测试集汇总文件 `audit/evidence/glimprouter_gsm8k_summary.json` 与 `audit/evidence/glimprouter_math500_summary.json`。论文词元开销表（T10）中 `GlimpRouter-Entropy†` 的总增量 `618.46` / `594.94` 千词元按“**未缓存评分输入词元（`433,330` / `456,612`）+ 干预阶段本地与远端词元（`185,129` / `138,332`），不含评分阶段每步 1 个丢弃输出词元（`8,068` / `14,601`）**”核算；摘要 JSON 中的 `scoring_tokens`（`2,331,858` / `11,247,202`）为未扣除前缀缓存前的原始评分总词元。
+
+## 六、数据溯源说明
+
+`audit/evidence/source_sha256.json` 记录了实验服务器上原始冻结模型、E2 效用标注文件及 E3 各策略原始摘要文件的 SHA-256 校验值。完整逐题推理日志因体积较大未纳入本仓库，留存于实验服务器备查。

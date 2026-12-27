@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate resumable intervention-utility labels without changing E2 labels."""
+"""Collect repeated single-step collaboration trials for utility labels."""
 
 from __future__ import annotations
 
@@ -36,7 +36,6 @@ def append(path: Path, row: dict) -> None:
 
 
 def select_steps(rows: list[dict], max_steps: int, seed: int) -> list[int]:
-    """Fate positive, boundary-only, then deterministic position-stratified negatives."""
     by_i = {int(x["step_index"]): x for x in rows}
     chosen: list[int] = []
     groups = [

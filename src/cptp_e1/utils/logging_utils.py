@@ -1,4 +1,3 @@
-"""最小文件日志（占位，可换 loguru 等）。"""
 from __future__ import annotations
 
 import logging

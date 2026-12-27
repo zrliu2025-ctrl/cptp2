@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare a resumable, frozen Solo cache for a final evaluation split.
-
-This stage intentionally performs no E2 labeling, Probe fitting, threshold
-selection, or strategy evaluation.  It only snapshots the supplied dataset,
-generates one Solo response per sample, segments reasoning steps, excludes
-final-answer steps, and records reproducibility fingerprints.
-"""
+"""Generate and freeze solo trajectories for MATH-500 evaluation."""
 
 from __future__ import annotations
 

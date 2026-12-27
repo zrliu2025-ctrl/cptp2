@@ -1,6 +1,6 @@
-# CPTP 方案 B（V2）执行计划
+# CPTP 实验执行计划
 
-状态：已启动；所有 V2 产物写入 `outputs/v2/`，不得修改冻结 V1 目录。
+所有实验产物写入 `outputs/v2/`，不覆盖早期基线目录。
 
 ## 阶段 0：冻结与审计
 
@@ -23,7 +23,7 @@
 - V1 冻结标签上的开发结果：AUROC 0.7472，AUPRC 0.2563（正例率约 0.0756），概率种类 593；证明无同源特征时仍有弱至中等预测信号，但校准 ECE 0.3338，需改进。
 - 产物：`outputs/v2/pilot_independent_probe/20260824T061259Z/`。
 
-## 阶段 3：200 题 Scheme-B Pilot
+## 阶段 3：200 题开发集 Pilot
 
 - Train 160、Validation 40，均来自 GSM8K official train。
 - 生成一次冻结 Solo，排除答案步骤；同一轨迹用于标签、Probe和E3。

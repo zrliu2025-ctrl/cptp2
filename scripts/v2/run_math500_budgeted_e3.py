@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Budget-matched E3 runner for CPTP V2 frozen trajectories."""
+"""Run budget-constrained E3 collaboration strategies on MATH-500."""
 
 from __future__ import annotations
 

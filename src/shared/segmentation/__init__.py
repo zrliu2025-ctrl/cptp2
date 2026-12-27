@@ -1,5 +1,3 @@
-"""推理步骤切分。"""
-
 from shared.segmentation.step_segmenter import (
     SegmentMode,
     add_parsed_steps_to_record,

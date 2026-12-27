@@ -1,4 +1,4 @@
-"""Frozen Solo baseline cache for E3 experiments."""
+"""Frozen solo trajectory cache helpers."""
 
 from __future__ import annotations
 

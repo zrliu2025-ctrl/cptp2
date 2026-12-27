@@ -1,18 +1,8 @@
-"""
-E2 实验产物与中间结构的字段约定。
-
-以 ``dataclass`` 定义核心行类型，键名稳定、便于 JSONL 序列化；
-``to_dict`` / ``from_dict`` 用于读写与管线传递。
-"""
-
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, NotRequired, TypedDict
 
-# ---------------------------------------------------------------------------
-# 协议版本（与后续 docs 对齐）
-# ---------------------------------------------------------------------------
 
 E2_PROTOCOL_VERSION = "0.2"
 
@@ -20,25 +10,12 @@ FIELD_E2_PROTOCOL_VERSION = "e2_protocol_version"
 
 
 def _row_from_dict(cls: type, d: dict[str, Any]) -> Any:
-    """仅用 dataclass 已声明字段名从 dict 构造实例，忽略未知键。"""
     names = {f.name for f in fields(cls)}
     return cls(**{k: v for k, v in d.items() if k in names})
 
 
-# ---------------------------------------------------------------------------
-# 核心 JSONL 行类型
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class CandidateRollout:
-    """
-    单条「步 × 候选分支」的 rollout 记录；一行 JSONL 对应一次候选续写结果。
-
-    ``step_index`` 为当前步在整条推理链中的下标（0-based）。
-    ``position_ratio`` 建议为 ``step_index / max(num_steps - 1, 1)`` 或协议约定的归一化位置，便于跨长度比较。
-    """
-
     sample_id: str = ""
     """样本唯一标识，与 E1 主轨迹一致。"""
     question: str = ""
@@ -73,7 +50,6 @@ class CandidateRollout:
     """本行 schema 版本，写入 JSONL 便于后向兼容。"""
 
     def to_dict(self) -> dict[str, Any]:
-        """转为可 ``json.dumps`` 的扁平 dict（含 None 则序列化为 null）。"""
         return asdict(self)
 
     @classmethod
@@ -83,8 +59,6 @@ class CandidateRollout:
 
 @dataclass(frozen=True)
 class E2StepFrame:
-    """单步 lookahead 的静态上下文（与是否有候选进入 rollout 无关）；空分支时用于填 ``StepBoundaryRecord``。"""
-
     sample_id: str
     question: str
     step_index: int
@@ -95,7 +69,6 @@ class E2StepFrame:
 
 
 def _coerce_candidate_rollouts(value: Any) -> list[CandidateRollout]:
-    """JSONL 反序列化：``list[dict]`` / 已是实例的列表 → ``list[CandidateRollout]``。"""
     if value is None:
         return []
     if not isinstance(value, list):
@@ -111,15 +84,6 @@ def _coerce_candidate_rollouts(value: Any) -> list[CandidateRollout]:
 
 @dataclass
 class StepBoundaryRecord:
-    """
-    步级边界标注记录：在固定 ``step_index`` 上汇总分叉 / lookahead 信息后的标签行。
-
-    可与扁平多行 ``CandidateRollout`` JSONL 关联；亦可在本行内嵌 ``candidate_rollouts`` 便于一步一文件。
-
-    **关键字段（后续管线）**：``sample_id``、``step_index``、``original_step_text``、
-    ``candidate_rollouts``、``boundary_label``、``fate_critical_label``。
-    """
-
     sample_id: str = ""
     question: str = ""
     step_index: int = -1
@@ -154,7 +118,6 @@ class StepBoundaryRecord:
     e2_protocol_version: str = E2_PROTOCOL_VERSION
 
     def to_dict(self) -> dict[str, Any]:
-        """含 ``candidate_rollouts`` 时递归为 ``list[dict]``，与 ``json.dumps`` 兼容。"""
         return asdict(self)
 
     @classmethod
@@ -172,15 +135,6 @@ class StepBoundaryRecord:
 
 @dataclass
 class ProbeDatasetRow:
-    """
-    由 ``boundary_labels.jsonl`` 导出的**最小** probe 特征行（一步一行，与输入行数 1:1）。
-
-    核心列为训练/推断所需；``num_steps`` / ``split`` / ``e2_protocol_version`` 为少量调试与版本字段。
-
-    ``step_entropy`` / ``top*_prob`` / ``top1_top2_gap`` 由行内 ``candidate_rollouts`` 的非空
-    ``final_answer_normalized`` 经验分布得到（与边界标签所用 rollout 集合一致）。
-    """
-
     sample_id: str = ""
     step_index: int = -1
     position_ratio: float = -1.0
@@ -207,13 +161,6 @@ class ProbeDatasetRow:
 
 @dataclass
 class ProbeExample:
-    """
-    Probe 模型的一条训练/推断样本：上下文文本 + 统计特征位 + 监督标签。
-
-    具体特征向量若单独存储，可通过 ``sample_id`` / ``step_index`` join；
-    本行仍可携带完整文本字段供调试与可解释性。
-    """
-
     sample_id: str = ""
     question: str = ""
     step_index: int = -1
@@ -252,12 +199,6 @@ class ProbeExample:
 
 @dataclass
 class TriggerEvalRecord:
-    """
-    触发策略离线评估的一行：完整上下文字段 + 分数、阈值与决策结果。
-
-    ``trigger_score`` 为 probe 或其它打分器的输出；``should_trigger`` 为应用阈值后的布尔决策。
-    """
-
     sample_id: str = ""
     question: str = ""
     step_index: int = -1
@@ -289,31 +230,18 @@ class TriggerEvalRecord:
         return _row_from_dict(cls, d)
 
 
-# ---------------------------------------------------------------------------
-# 向后兼容别名与辅助类型
-# ---------------------------------------------------------------------------
-
 BoundaryLabelRecord = StepBoundaryRecord
 """与 ``StepBoundaryRecord`` 同义；旧代码中「边界 JSONL 一行」的指称。"""
 
 
-# ---------------------------------------------------------------------------
-# 其它（数据集构建等仍可能用到的轻量约定）
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class E2SampleRef:
-    """指向单条样本的轻量引用（训练 / 评估索引用）。"""
-
     sample_id: str
     split: str = "train"
     meta: dict[str, Any] = field(default_factory=dict)
 
 
 class ProbeFeatureRow(TypedDict, total=False):
-    """Probe 特征表一行（与稠密特征向量并存时的最小约定）。"""
-
     sample_id: str
     features: list[float]
     label: NotRequired[int]
@@ -321,7 +249,5 @@ class ProbeFeatureRow(TypedDict, total=False):
 
 @dataclass
 class ProbeTrainArtifacts:
-    """训练产物路径占位。"""
-
     checkpoint_path: str
     metrics_path: str

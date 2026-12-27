@@ -1,12 +1,4 @@
 #!/usr/bin/env python3
-"""
-E2 离线 trigger 评估：基于 ``test_predictions.jsonl`` + ``probe_dataset.jsonl`` 对齐标签，
-比较 random / highest_position_ratio / highest_step_char_len / highest_probe_score 的命中率。
-
-示例：
-  PYTHONPATH=src python scripts/e2/run_e2_trigger_eval.py \
-    --config configs/e2/e2_trigger.json
-"""
 
 from __future__ import annotations
 
@@ -24,7 +16,6 @@ from e2.trigger_policy import STRATEGY_NAMES, run_trigger_eval  # noqa: E402
 
 
 def _print_offline_summary(summary: dict) -> None:
-    """从 ``run_offline_trigger_hit_evaluation`` 返回的 dict 打印可读结果。"""
     n = summary.get("n_samples_evaluated", 0)
     print(f"n_samples_evaluated={n}", file=sys.stderr)
     if summary.get("rows_skipped_missing_probe_merge") is not None:
@@ -56,7 +47,6 @@ def _print_offline_summary(summary: dict) -> None:
 
 
 def _print_offline_baselines_conclusion(summary: dict) -> None:
-    """对比 ``highest_probe_score`` 与 random、``highest_step_char_len``（stderr 中文）。"""
     strategies = summary.get("strategies") or {}
     probe = strategies.get("highest_probe_score")
     rnd = strategies.get("random")

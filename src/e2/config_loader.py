@@ -1,7 +1,3 @@
-"""
-读取 E2 配置文件：支持 ``.json``（仅标准库）与 ``.yaml`` / ``.yml``（需 PyYAML）。
-"""
-
 from __future__ import annotations
 
 import json
@@ -11,7 +7,6 @@ from typing import Any
 
 
 def load_e2_config(path: Path) -> dict[str, Any]:
-    """加载配置为 dict；``.json`` 不依赖第三方包。"""
     suf = path.suffix.lower()
     if suf == ".json":
         with path.open(encoding="utf-8") as f:

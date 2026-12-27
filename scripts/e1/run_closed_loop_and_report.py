@@ -1,22 +1,4 @@
 #!/usr/bin/env python3
-"""
-一键运行：
-1) scripts/e1/test_e1_closed_loop.py 生成 outputs/closed_loop_smoke/<ts>/...
-2) scripts/e1/run_e1_statistics.py 读取产物并写入 results/... + results/.../report/*
-
-示例：
-  cd e1_cptp
-  python scripts/e1/run_closed_loop_and_report.py \
-  --samples 10 \
-  --step-selection all \
-  --top-k 3 \
-  --model-id 1 \
-  --seed 0
-
-说明：
-- 本脚本默认用“当前 python 解释器”去调用两段脚本，避免 python 环境不一致导致依赖缺失。
-- `--` 之后的参数会原样透传给 closed loop 脚本（test_e1_closed_loop.py）。
-"""
 
 from __future__ import annotations
 
@@ -38,7 +20,6 @@ def _latest_outputs_run_dir() -> Path | None:
     base = (_ROOT / "outputs" / "closed_loop_smoke").resolve()
     if not base.is_dir():
         return None
-    # 按目录 mtime 取最新的一个（只认包含 bifurcation.jsonl 的目录）
     candidates: list[Path] = []
     for p in base.iterdir():
         if not p.is_dir():
@@ -61,7 +42,6 @@ def main() -> int:
     )
     ap.add_argument("--no-plots", action="store_true", help="统计阶段不生成 matplotlib 图")
 
-    # 常用参数：直接在 wrapper 暴露（便于无需写 -- 分隔符）
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--split", choices=("train", "test"), default=None)
     ap.add_argument("--samples", type=int, default=None)
@@ -88,7 +68,6 @@ def main() -> int:
 
     py = sys.executable
     env = dict(os.environ)
-    # 兼容仓库脚本：它们会自行把 src 加到 sys.path，但这里也给一个 PYTHONPATH，方便其它工具复用
     env["PYTHONPATH"] = str((_ROOT / "src").resolve()) + (
         (os.pathsep + env["PYTHONPATH"]) if env.get("PYTHONPATH") else ""
     )
@@ -105,7 +84,6 @@ def main() -> int:
     if args.out_dir is not None:
         closed_args += ["--out-dir", str(args.out_dir)]
 
-    # wrapper 暴露的常用参数：只在显式提供时加入
     def add_opt(flag: str, v: object | None) -> None:
         if v is None:
             return
@@ -173,11 +151,9 @@ def main() -> int:
 
     _run(stats_cmd, env=env)
 
-    # run_e1_statistics.py 会自动写入 results/.../report/report.*
     print("\n[DONE] 已生成统计与报告。", flush=True)
     return 0
 
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

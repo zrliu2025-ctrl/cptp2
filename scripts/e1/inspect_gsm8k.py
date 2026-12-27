@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""
-快速检查 GSM8K 加载结果：默认打印前 3 条（统一 schema），可选写出 JSONL。
-
-示例：
-  python scripts/e1/inspect_gsm8k.py --split train --pilot-n 3
-  python scripts/e1/inspect_gsm8k.py --data /其它路径/GSM8K_zh.json --split test
-"""
 from __future__ import annotations
 
 import argparse

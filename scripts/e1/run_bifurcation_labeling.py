@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""
-读取 ``outputs/rollouts/**/step_*.json`` 与主轨迹 JSONL，生成分叉 / CPTP 标注 JSONL。
-
-示例：
-  PYTHONPATH=src python scripts/e1/run_bifurcation_labeling.py \\
-    --rollouts-dir outputs/rollouts \\
-    --main-trajectory-jsonl outputs/main_trajectories/main_test.jsonl \\
-    --out outputs/bifurcation_labels/main_test_bifurcation.jsonl
-"""
 
 from __future__ import annotations
 

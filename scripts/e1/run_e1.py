@@ -1,17 +1,4 @@
 #!/usr/bin/env python3
-"""
-E1 入口脚本：加载配置并调用 pipeline 占位流程。
-
-WARNING
--------
-This is a placeholder/legacy entrypoint and should NOT be used for real E1 experiments.
-For real E1 runs, use the official scripts listed in README:
-  - scripts/e1/run_main_trajectory.py
-  - scripts/e1/run_step_segmentation.py
-  - scripts/e1/run_rollout_from_candidates.py
-  - scripts/e1/run_bifurcation_labeling.py
-  - scripts/e1/run_e1_statistics.py
-"""
 from __future__ import annotations
 
 import argparse
@@ -19,7 +6,6 @@ import sys
 import warnings
 from pathlib import Path
 
-# 允许未安装包时从仓库根目录运行
 _ROOT = Path(__file__).resolve().parents[2]
 if str(_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(_ROOT / "src"))

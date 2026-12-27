@@ -1,13 +1,4 @@
 #!/usr/bin/env python3
-"""
-对 segmented JSONL 中一条样本、指定 step 索引，调用 step 级候选生成并打印 JSON。
-
-示例：
-  PYTHONPATH=src python scripts/e1/test_candidate_steps.py \\
-    --jsonl outputs/segmented_trajectories/main_test.jsonl --step-index 2 --model-id 3
-
-  PYTHONPATH=src python scripts/e1/test_candidate_steps.py --skip-remote
-"""
 
 from __future__ import annotations
 

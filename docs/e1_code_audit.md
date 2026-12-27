@@ -269,7 +269,3 @@ GSM8K 文件
 | 统计 | `src/evaluation/e1_statistics.py`, `e1_plotting.py` |
 | 统计 CLI | `scripts/e1/run_e1_statistics.py` |
 | 占位 pipeline | `src/cptp_e1/pipeline/e1.py`, `scripts/e1/run_e1.py` |
-
----
-
-*本报告由代码审计生成；若后续代码变更，请同步更新本文件或作废版本号。*

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create immutable Scheme-B data snapshots without touching bundled datasets."""
+"""Create split data snapshots for GSM8K and MATH-500."""
 
 from __future__ import annotations
 
@@ -54,7 +54,6 @@ def main() -> int:
         return rows
 
     gsm_train = selected(train_all, train_idx, "train")
-    # Validation remains part of the official train pool, with stable train IDs.
     gsm_val = selected(train_all, val_idx, "train")
     gsm_test = selected(test_all, list(range(len(test_all))), "test")
     math_rows = [json.loads(line) for line in args.math500.read_text(encoding="utf-8").splitlines() if line.strip()]

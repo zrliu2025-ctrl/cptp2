@@ -1,25 +1,4 @@
 #!/usr/bin/env python3
-"""
-从 candidate step 起对每条候选做 greedy 续写，汇总写入 ``outputs/rollouts/{sample_id}/step_XXXX.json``。
-
-两种输入（二选一）：
-
-1. **预生成候选 JSONL**（``--candidates-jsonl``）：每行一条，需含
-   ``sample_id``, ``current_step_index`` 或 ``step_index``, ``question``,
-   ``prompt`` 或 ``original_prompt``, ``gold_answer`` 或 ``gold_answer_normalized``,
-   ``parsed_steps``, ``candidates``（含 ``candidate_id`` / ``candidate_text``）。
-
-2. **Segmented + 在线生成候选**（``--segmented-jsonl`` + ``--inline-candidates``）：
-   对每行样本、每个 ``--step-indices`` 先 ``generate_candidate_steps_at_index`` 再 rollout。
-
-示例：
-  PYTHONPATH=src python scripts/e1/run_rollout_from_candidates.py \\
-    --segmented-jsonl outputs/segmented_trajectories/main_test.jsonl \\
-    --inline-candidates --step-indices 2 --model-id 3
-
-  PYTHONPATH=src python scripts/e1/run_rollout_from_candidates.py \\
-    --candidates-jsonl path/to/candidates.jsonl --model-id 3
-"""
 
 from __future__ import annotations
 
